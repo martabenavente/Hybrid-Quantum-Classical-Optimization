@@ -181,7 +181,8 @@ if __name__ == "__main__":
 
     from buildQUBO import load_qubos, problem_graph, problem_qubo
 
-    QUBOS = os.path.join("results", "qubos_K120_C6_seed2.json")
+    from dynamic_scenario import K_REALISTIC, CAPACITY_REALISTIC
+    QUBOS = os.path.join("results", f"qubos_K{K_REALISTIC}_C{CAPACITY_REALISTIC}_seed2.json")
     METHODS = ["tabu_search", "simulated_annealing", "quantum", "quantum_raw"]
     SOLVER_KWARGS = {"simulated_annealing": {"max_iter": 5000}}
     LIMIT = None                     ## solve only the first LIMIT QUBOs, None = all

@@ -3,6 +3,15 @@ import itertools
 import networkx as nx
 import numpy as np
 
+import functionsSetup as fs
+
+
+## UE adjacent-channel leakage, dB below the received power of the leaking user:
+## adjacent channel 25-30 dB across the channel (27 on average); further channels down to the
+## floor, -25 - 10 log10(100 / 16) = 33 dB.
+LEAKAGE_DB_REALISTIC = 27.0
+FAR_DB_REALISTIC = 33.0
+
 
 def antenna_range(range_m, a):
     """range(a): one value for all antennas, or one per antenna."""
@@ -25,13 +34,6 @@ def best_antennas(m):
     return compatible
 
 
-def min_separation(d_min_m=25.0):
-    """Hard (blockage): users closer than d_min_m to each other cannot share an antenna."""
-    def strength(u, v, a, scenario):
-        return float(abs(scenario["ue_pos"][u] - scenario["ue_pos"][v]) < d_min_m)
-    return (f"min_sep_{d_min_m:g}m", 1.0, strength, True)
-
-
 def capped_se(snr, max_se=5.55):
     return min(float(np.log2(1 + snr)), max_se)
 
@@ -47,7 +49,8 @@ def pair_leakage_loss(pu, pv, g, max_se=5.55):
             + capped_se(pv, max_se) - capped_se(pv / (1 + g * pu), max_se))
 
 
-def leakage(alpha_leak=1.0, leakage_db=30.0, max_se=5.55, min_strength=0.02, p_adjacent=1.0, far_db=43.0):
+def leakage(alpha_leak=1.0, leakage_db=LEAKAGE_DB_REALISTIC, max_se=5.55, min_strength=0.02, p_adjacent=1.0,
+            far_db=FAR_DB_REALISTIC):
     """
     Soft (channel leakage): two users of the same antenna on adjacent
     channels lose SE.
@@ -104,10 +107,10 @@ def build_antenna_subgraph(a, unassigned, scenario, range_m, constraints=(), com
 
 if __name__ == "__main__":
 
-    from dynamic_scenario import DynamicScenario
+    from dynamic_scenario import DynamicScenario, K_REALISTIC
 
-    K, RANGE_M = 60, 200.0
-    constraints = [min_separation(25.0), leakage(1.0, 30.0)]
+    K, RANGE_M = K_REALISTIC, 200.0
+    constraints = [leakage(1.0)]
     s = DynamicScenario(K=K).snapshot()
     L = s["distances"].shape[0]
     graphs = {a: build_antenna_subgraph(a, range(K), s, RANGE_M, constraints) for a in range(L)}

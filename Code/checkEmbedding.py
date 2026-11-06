@@ -35,6 +35,30 @@ def fit_scale(U, c, mask):
     return float(u @ t / (u @ u)) if (u @ u) > 0 else 0.0
 
 
+def coupling_metrics(c, su, edge, non_edge, w_max):
+    """
+    Structure metrics of the register couplings su against the QUBO couplings c (upper triangle).
+    Ties in c (hard pairs share the same penalty) may come in any order in U, so they are ranked by U.
+    Fake couplings (pairs without edge) are also measured against the largest weight w_max.
+    """
+    from scipy.stats import spearmanr
+    norm_c = np.linalg.norm(c)
+    resid = float(np.linalg.norm(su - c) / norm_c) if norm_c else 0.0
+    ce, ue = np.round(c[edge], 6), su[edge]
+    n_edges = len(ce)
+    by_c = np.lexsort((-ue, -ce))                      ## strongest first, ties broken by U
+    rank_c = np.empty(n_edges)
+    rank_c[by_c] = np.arange(n_edges, 0, -1)
+    k = max(1, int(np.ceil(0.2 * n_edges))) if n_edges else 0
+    return {
+        "residual": resid,
+        "spurious": float(su[non_edge].max() / np.median(c[edge])) if n_edges and non_edge.any() else 0.0,
+        "rank_corr": float(spearmanr(rank_c, ue)[0]) if n_edges >= 3 and np.ptp(ce) > 0 else None,
+        "top20_overlap": len(set(by_c[:k]) & set(np.argsort(-ue)[:k])) / k if k else None,
+        "fake_vs_weight": float(su[non_edge].max() / w_max) if non_edge.any() and w_max > 0 else 0.0,
+    }
+
+
 def brute_ground(Q):
     n = Q.shape[0]
     X = ((np.arange(2 ** n)[:, None] >> np.arange(n)[None, :]) & 1).astype(float)
@@ -96,16 +120,9 @@ def embed_and_solve(G, w, cap):
         for a, b, d in G.edges(data=True):
             if d["hard"]:
                 hard[pos[tuple(sorted((users.index(a), users.index(b))))]] = True
-        from scipy.stats import spearmanr
-        n_edges = int(edge.sum())
-        k = max(1, int(np.ceil(0.2 * n_edges)))
         info = {
             "atoms": n, "embedded": True,
-            "residual": float(np.linalg.norm(su - c) / np.linalg.norm(c)),
-            "spurious": float(su[non_edge].max() / np.median(c[edge])) if non_edge.any() else 0.0,
-            "rank_corr": float(spearmanr(c[edge], u[edge])[0]) if n_edges >= 3 and np.ptp(c[edge]) > 0 else None,
-            "top20_overlap": len(set(np.argsort(-c[edge])[:k]) & set(np.argsort(-u[edge])[:k])) / k,
-            "non_edge_above_weakest": float(np.mean(u[non_edge] > u[edge].min())) if non_edge.any() else 0.0,
+            **coupling_metrics(c, su, edge, non_edge, max(w.values())),
             "hard_ok": bool((su[hard] > max(w.values())).all()) if hard.any() else None,
             "ground_optimal": bool(energy(q, x) <= energy(q, brute_ground(Q)) + 1e-9),
         }
@@ -185,20 +202,10 @@ def check_one(rec, reduced=True, hub_policy=None):
 
     s = fit_scale(u, c, np.ones_like(edge))
     su = s * u
-    resid = float(np.linalg.norm(su - c) / np.linalg.norm(c)) if np.linalg.norm(c) else 0.0
     resid_edges = float(np.linalg.norm(su[edge] - c[edge]) / np.linalg.norm(c[edge])) if edge.any() else 0.0
     non_edge = ~edge & core_pair
-    spurious = float(su[non_edge].max() / np.median(c[edge])) if edge.any() and non_edge.any() else 0.0
-
-    ## Order of the coefficients: the strongest couplings of Q should stay the strongest in U
-    from scipy.stats import spearmanr
-    n_edges = int(edge.sum())
-    rank_corr = float(spearmanr(c[edge], u[edge])[0]) if n_edges >= 3 and np.ptp(c[edge]) > 0 else None
-    k = max(1, int(np.ceil(0.2 * n_edges))) if n_edges else 0
-    top_overlap = (len(set(np.argsort(-c[edge])[:k]) & set(np.argsort(-u[edge])[:k])) / k) if k else None
-    weakest_edge = u[edge].min() if n_edges else np.inf
-    non_edge_above = float(np.mean(u[non_edge] > weakest_edge)) if non_edge.any() and n_edges else 0.0
     w_max = float(-np.diag(Q).min())             ## largest (shifted) weight among the atoms
+    metrics = coupling_metrics(c, su, edge, non_edge, w_max)
     hard_ok = bool((su[hard] > w_max).all()) if hard.any() else None
 
     Q_emb = np.diag(np.diag(Q)).astype(float)
@@ -229,9 +236,7 @@ def check_one(rec, reduced=True, hub_policy=None):
         "slot": rec["slot"], "antenna": rec["antenna"], "variables": N, "n": n, "atoms": m, "edges": int(edge.sum()),
         "deferred": [int(h) for h in deferred],
         "hard_edges": int(hard.sum()), "max_degree": int((off != 0).sum(1).max()),
-        "scale": s, "residual": resid, "residual_edges": resid_edges, "spurious": spurious,
-        "rank_corr": rank_corr, "top20_overlap": top_overlap, "non_edge_above_weakest": non_edge_above,
-        "hard_ok": hard_ok, "same_ground": bool(same_ground), "ground_optimal": bool(ground_optimal),
+        "scale": s, **metrics, "residual_edges": resid_edges, "hard_ok": hard_ok, "same_ground": bool(same_ground), "ground_optimal": bool(ground_optimal),
         "feasible_emb": bool(feasible_emb),
         "value_ref_pruned": float(v_ref), "value_emb_pruned": float(v_emb), "optimum": float(opt),
         "gap_emb": float((opt - v_emb) / opt) if opt > 0 else 0.0,
@@ -272,8 +277,8 @@ RULES = [
      "{:.2f}", _band(0.8, 0.5, True), True, "Rank"),
     ("top20_overlap", "Strongest 20% of couplings still strongest", "100%", "≥ 80%  (check ≥ 50%)",
      "{:.0%}", _band(0.79, 0.49, True), True, "Top 20%"),
-    ("non_edge_above_weakest", "No-conflict pairs above the weakest conflict", "0%", "< 10%  (check < 20%)",
-     "{:.0%}", _band(0.10, 0.20), False, "No-conflict"),
+    ("fake_vs_weight", "Strongest fake coupling / largest weight", "0", "< 0.1  (check < 0.2)",
+     "{:.2f}", _band(0.10, 0.20), False, "Fake/w"),
     ("hard_ok", "Hard conflicts still forbid the pair", "yes", "yes",
      "bool", lambda v: OK if v else REVISE, True, "Hard"),
     ("ground_optimal", "U-QUBO solution optimal in the original", "yes", "yes  (check: no)",
@@ -469,7 +474,8 @@ if __name__ == "__main__":
     import logging
     logging.disable(logging.WARNING)
 
-    QUBOS = os.path.join("results", "qubos_K120_C6_seed2.json")       ## from buildQUBO.py
+    from dynamic_scenario import K_REALISTIC, CAPACITY_REALISTIC
+    QUBOS = os.path.join("results", f"qubos_K{K_REALISTIC}_C{CAPACITY_REALISTIC}_seed2.json")       ## from buildQUBO.py
     LIMIT = None                                                       ## None = all
     HUB_DEGREE, MAX_HUBS = 6, 2      ## hub split: users with more couplings are decided by branching
     REDUCED = True                   ## True: check the QUBO qubo-solver embeds (after variable fixing); False: the full QUBO
@@ -523,8 +529,8 @@ if __name__ == "__main__":
     print(f"  Order of couplings (edges): rank correlation Q vs U median {np.median(rc):.2f}, "
           f"10% {np.percentile(rc, 10):.2f} ({len(rc)} QUBOs with >= 3 edges)   "
           f"strongest 20% kept strongest: mean {np.mean(to):.0%}")
-    print(f"  Pairs without edge in Q but stronger in U than the weakest edge: "
-          f"mean {R('non_edge_above_weakest').mean():.1%} of them, max {R('non_edge_above_weakest').max():.0%}")
+    print(f"  Largest coupling on a pair without edge in Q / largest weight: "
+          f"median {np.median(R('fake_vs_weight')):.3f}, max {R('fake_vs_weight').max():.3f}")
     hk = [r["hard_ok"] for r in ok if r["hard_ok"] is not None]
     print(f"  Hard pairs still above max w after embedding: {sum(hk)}/{len(hk)} QUBOs with hard edges")
     print(f"  Ground state of the embedded QUBO: optimal for the original QUBO in "
@@ -584,7 +590,7 @@ if __name__ == "__main__":
             ("rank correlation Q vs U, median", "rank_corr", np.median, "{:.2f}"),
             ("rank correlation, 10%", "rank_corr", lambda v: np.percentile(v, 10), "{:.2f}"),
             ("strongest 20% kept strongest", "top20_overlap", np.mean, "{:.0%}"),
-            ("no-edge pairs above weakest edge", "non_edge_above_weakest", np.mean, "{:.1%}"),
+            ("largest fake coupling / max w, max", "fake_vs_weight", np.max, "{:.2f}"),
             ("hard pairs still above max w", "hard_ok", np.mean, "{:.0%}"),
             ("embedded ground state optimal", "ground_optimal", np.mean, "{:.0%}"),
         ]

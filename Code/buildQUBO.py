@@ -258,15 +258,15 @@ def exact_split(G, weights, capacity, max_degree=6, max_hubs=2):
 
 if __name__ == "__main__":
 
-    from dynamic_scenario import DynamicScenario, CARRIER_HZ
-    from buildConflictGraph import min_separation, leakage, best_antennas, adjacent_probability
+    from dynamic_scenario import DynamicScenario, CARRIER_HZ, K_REALISTIC, L_REALISTIC, CAPACITY_REALISTIC
+    from buildConflictGraph import leakage, best_antennas, adjacent_probability, LEAKAGE_DB_REALISTIC, FAR_DB_REALISTIC
     from greedySolver import greedy_oracle, assign_users_to_antennas
 
     ## Same setup as the pipeline
-    K, L, T, SEED = 120, 30, 10, 2
-    CAPACITY, RANGE_M, BEST_APS, MAX_QUBO_USERS = 6, 300.0, 3, 25
+    K, L, T, SEED = K_REALISTIC, L_REALISTIC, 10, 2
+    CAPACITY, RANGE_M, BEST_APS, MAX_QUBO_USERS = CAPACITY_REALISTIC, 300.0, 3, 25
     ALPHA_QUALITY, ALPHA_CONTINUITY, MAX_SE = 1.0, 0.5, 5.55
-    MIN_SEP_M, ALPHA_LEAK, LEAKAGE_DB = 25.0, 2.0, 30.0
+    ALPHA_LEAK, LEAKAGE_DB, FAR_DB = 2.0, LEAKAGE_DB_REALISTIC, FAR_DB_REALISTIC
     P_ADJACENT = adjacent_probability(CAPACITY)   ## two users of an antenna on adjacent channels
     CAPACITY_IN_QUBO = False          ## False: capacity left to the prune step
     PENALTY_FACTOR = 1.5
@@ -274,7 +274,7 @@ if __name__ == "__main__":
     OUT = os.path.join("results", f"qubos_K{K}_C{CAPACITY}_seed{SEED}.json")
 
     ## 1. The per-antenna problems of a run (each oracle call: graph, weights, capacity)
-    constraints = [min_separation(MIN_SEP_M), leakage(ALPHA_LEAK, LEAKAGE_DB, MAX_SE, p_adjacent=P_ADJACENT)]
+    constraints = [leakage(ALPHA_LEAK, LEAKAGE_DB, MAX_SE, p_adjacent=P_ADJACENT, far_db=FAR_DB)]
     snapshots = DynamicScenario(L=L, K=K, semilla=SEED, channel_Hz=CARRIER_HZ / CAPACITY).run(T)
     problems, current = [], {}
 
@@ -298,8 +298,7 @@ if __name__ == "__main__":
     print("  E(x) = - sum w_u x_u + sum_soft J_uv x_u x_v + P sum_hard x_u x_v"
           + (" + lam (sum x_u + sum c_j s_j - C)^2" if CAPACITY_IN_QUBO else ""))
     print(f"  w_u = {ALPHA_QUALITY:g} * SE(u,a) / {MAX_SE:g} + {ALPHA_CONTINUITY:g} * [a served u in s-1]   "
-          f"J_uv = {ALPHA_LEAK:g} * expected SE lost to leakage (adjacent with p = {P_ADJACENT:.2f}) / {MAX_SE:g}   "
-          f"hard: users < {MIN_SEP_M:g} m apart")
+          f"J_uv = {ALPHA_LEAK:g} * expected SE lost to leakage (adjacent with p = {P_ADJACENT:.2f}) / {MAX_SE:g}")
 
     ## 3. One QUBO in full
     if EXAMPLE is None:
@@ -351,7 +350,7 @@ if __name__ == "__main__":
     ## 6. Save
     params = dict(K=K, L=L, T=T, seed=SEED, capacity=CAPACITY, range_m=RANGE_M, best_aps=BEST_APS,
                   max_qubo_users=MAX_QUBO_USERS, alpha_quality=ALPHA_QUALITY, alpha_continuity=ALPHA_CONTINUITY,
-                  max_se=MAX_SE, min_sep_m=MIN_SEP_M, alpha_leak=ALPHA_LEAK, leakage_db=LEAKAGE_DB, p_adjacent=P_ADJACENT,
+                  max_se=MAX_SE, alpha_leak=ALPHA_LEAK, leakage_db=LEAKAGE_DB, far_db=FAR_DB, p_adjacent=P_ADJACENT,
                   capacity_in_qubo=CAPACITY_IN_QUBO, penalty_factor=PENALTY_FACTOR)
     save_qubos(OUT, params, records)
     print(f"  Saved {len(records)} QUBOs to {OUT}")

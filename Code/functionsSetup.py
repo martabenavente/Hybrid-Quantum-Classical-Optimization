@@ -7,6 +7,13 @@ import matplotlib.pyplot as plt
 # Simulation Setup Configuration Parameters (module level so that
 # dynamic_scenario.py can reuse them for UEs that move or arrive)
 squarelength = 1000         # length of one side the coverage area in m (assuming wrap-around)
+wrapAround = True           # torus: distances use the nearest copy of each position, so there are no edge APs/UEs
+
+AP_DENSITY = 100            # APs per km2 (cell-free papers: 100-400)
+UE_DENSITY = 290            # UEs per km2 (dense urban, all outdoors)
+AREA_KM2 = (squarelength / 1000) ** 2
+L_DEFAULT = int(round(AP_DENSITY * AREA_KM2))
+K_DEFAULT = int(round(UE_DENSITY * AREA_KM2))
 
 B = 20*10**6                # communication bandwidth in Hz
 noiseFigure = 7             # noise figure in dB
@@ -22,13 +29,42 @@ distanceVertical = 10       # height difference between the APs and the UEs in m
 antennaSpacing = 0.5        # half-wavelength distance
 
 
-def generateSetup(L, K, N, tau_p, ASD_varphi, numActiveAPs, grid=True, semilla=False, return_state=False):
+def offset(a, b):
+    """Horizontal vector a - b (complex), through the nearest wrapped copy of b when wrapAround."""
+    d = np.asarray(a) - np.asarray(b)
+    if not wrapAround:
+        return d
+    S = squarelength
+    return (d.real + S / 2) % S - S / 2 + 1j * ((d.imag + S / 2) % S - S / 2)
+
+
+def wrap(pos):
+    """Bring positions back into the square: modulo with wrapAround, reflection at the edges otherwise."""
+    pos = np.asarray(pos)
+    S = squarelength
+    if wrapAround:
+        return pos.real % S + 1j * (pos.imag % S)
+    reflect = lambda x: np.where(np.abs(x) > S, 2 * S - np.abs(x), np.abs(x))
+    return reflect(pos.real) + 1j * reflect(pos.imag)
+
+
+def generateSetup(L, K, N, tau_p, ASD_varphi, numActiveAPs, grid=True, semilla=False, return_state=False,
+                  fast_shadow=False):
     # return_state=True also returns (APpositions, UEpositions, shadowAPrealizations),
     # the state dynamic_scenario.py needs to move UEs or replace them.
+    # fast_shadow=True: same shadow fading distribution (joint Gaussian, correlation 2^(-d/decorr)),
+    # drawn at once with a Cholesky factor instead of one conditional per UE (O(K^4) -> O(K^3)).
+    # Positions and shadowing are drawn before the UE loop, so the realisations differ from
+    # fast_shadow=False for the same seed.
 
 
     if semilla:
         np.random.seed(semilla)
+
+    if fast_shadow:
+        UEpre = (np.random.rand(K) + 1j*np.random.rand(K))*squarelength
+        C = sigma_sf**2 * 2**(-np.abs(offset(UEpre[:, None], UEpre[None, :]))/decorr)
+        shadowPre = alg.cholesky(C + 1e-9*np.eye(K)) @ np.random.randn(K, L)
 
 
     # To save the results
@@ -81,10 +117,10 @@ def generateSetup(L, K, N, tau_p, ASD_varphi, numActiveAPs, grid=True, semilla=F
     # Add UEs
     for k in range(K):
         # generate a random UE location with uniform distribution
-        UEposition = (np.random.rand() + 1j*np.random.rand())*squarelength
+        UEposition = UEpre[k] if fast_shadow else (np.random.rand() + 1j*np.random.rand())*squarelength
 
         # compute distance from new UE to all the APs
-        distances[:, k] = np.sqrt(distanceVertical**2+np.abs(APpositions-UEposition)**2)[:,0]
+        distances[:, k] = np.sqrt(distanceVertical**2+np.abs(offset(APpositions, UEposition))**2)[:,0]
 
 
         # Select the 10 closest APs
@@ -100,11 +136,15 @@ def generateSetup(L, K, N, tau_p, ASD_varphi, numActiveAPs, grid=True, semilla=F
         gainOverNoisedB[:, k] = 0
         powgain[:, k] = 0
 
-        if k > 0:         # if UE k is not the first UE
+        if fast_shadow:
+            shadowing = shadowPre[k]
+            newcolumn = None
+
+        elif k > 0:         # if UE k is not the first UE
             shortestDistances = np.zeros((k,1))
 
             for i in range(k):
-                shortestDistances[i] = min(np.abs(UEposition-UEpositions[i]))
+                shortestDistances[i] = min(np.abs(offset(UEposition, UEpositions[i])))
 
             # Compute conditional mean and standard deviation necessary to obtain the new shadow fading
             # realizations when the previous UEs' shadow fading realization have already been generated
@@ -134,8 +174,9 @@ def generateSetup(L, K, N, tau_p, ASD_varphi, numActiveAPs, grid=True, semilla=F
         # print(f'Shadowing: {shadowing}')
 
         # Update shadowing correlation matrix and store realizations
-        shadowCorrMatrix[0:k, k] = newcolumn
-        shadowCorrMatrix[k, 0:k] = newcolumn.T
+        if not fast_shadow:
+            shadowCorrMatrix[0:k, k] = newcolumn
+            shadowCorrMatrix[k, 0:k] = newcolumn.T
         shadowAPrealizations[k, :] = shadowing
 
         # print(f'shadowcorrmatrix para {k}: {shadowCorrMatrix}')
@@ -171,13 +212,7 @@ def generateSetup(L, K, N, tau_p, ASD_varphi, numActiveAPs, grid=True, semilla=F
             pilotIndex[k] = bestPilot
 
         for l in range(L):      # Go through all APs
-            # -------------------------- MODIFIED --------------------------------
-            # UEpositions/APpositions are (K,1)/(L,1) arrays, so single-axis
-            # indexing returns shape-(1,) arrays. NumPy 2.x refuses to
-            # implicitly convert those to Python scalars inside
-            # localScatteringR, raising TypeError. Explicit 2D indexing
-            # keeps this a true scalar on both old and new NumPy.
-            angletoUE_varphi = np.angle(UEpositions[k, 0]-APpositions[l, 0])
+            angletoUE_varphi = np.angle(offset(UEpositions[k, 0], APpositions[l, 0]))
             angletoUE_theta = np.arcsin(distanceVertical/distances[l,k])
             # Generate the approximate spatial correlation matrix using the local scattering model by scaling
             # the normalized matrices with the channel gain
@@ -186,10 +221,6 @@ def generateSetup(L, K, N, tau_p, ASD_varphi, numActiveAPs, grid=True, semilla=F
                 R[:, :, l, k] = db2pow(gainOverNoisedB[l, k])*localScatteringR(N, angletoUE_varphi, ASD_varphi, antennaSpacing)
             # print(f'R for l {l}: {R}')
 
-    # -------------------------- MODIFIED --------------------------------
-    # pilotIndex is now returned (as ints) alongside the rest: it was
-    # already computed above but silently discarded before. It is needed
-    # downstream to build pilot-contamination edges in the conflict graph.
     pilotIndex = pilotIndex.astype(int)
 
     if return_state:

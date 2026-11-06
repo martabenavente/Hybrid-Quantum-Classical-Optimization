@@ -2,6 +2,8 @@ import itertools
 
 import numpy as np
 
+from buildConflictGraph import LEAKAGE_DB_REALISTIC, FAR_DB_REALISTIC
+
 
 # ----------------------------------------------------------------------------------
 # AssignUsersToAntennas: mapping {t: {uid: antenna}}, one antenna per user
@@ -17,7 +19,7 @@ import numpy as np
 # antennas (frequencies are assumed not to be reused enough to interfere). Within
 # an antenna, every other user leaks into a user's channel: with probability
 # p_adjacent it is on an adjacent channel (leakage_db below its received power,
-# 3GPP UE ACLR: 30 dB), otherwise further away (far_db, 43 dB); the expected
+# 27 dB), otherwise further away (far_db, 33 dB floor); the expected
 # leakage is used. p_adjacent = 2 / capacity for random channels (None: that);
 # 1 = all adjacent (worst case). leakage_db None: no leakage.
 # max_se is the top of the modulation and coding table: 5.55 bits/s/Hz = uplink
@@ -26,8 +28,6 @@ import numpy as np
 
 
 MAX_SE_REALISTIC = 5.55
-LEAKAGE_DB_REALISTIC = 30.0
-FAR_DB_REALISTIC = 43.0
 
 
 def evaluate_assignment(result, max_se=MAX_SE_REALISTIC, leakage_db=LEAKAGE_DB_REALISTIC, p_adjacent=None,
@@ -39,6 +39,7 @@ def evaluate_assignment(result, max_se=MAX_SE_REALISTIC, leakage_db=LEAKAGE_DB_R
     constraints, compatible = result["constraints"], result["compatible"]
     violations = []
     coverage_per_slot, se_per_slot, uid_rates, dist_served = {}, {}, {}, []
+    tx_dbm = []                             ## per served user: uplink transmit power
     soft_penalty, soft_pairs = {}, {}       ## per slot: sum of w_c * strength, pairs with a soft cost
     leak_loss = []                          ## per served user: capped SE lost to leakage
     p_adj = (min(1.0, 2.0 / float(np.mean(capacity))) if p_adjacent is None else p_adjacent)
@@ -87,6 +88,8 @@ def evaluate_assignment(result, max_se=MAX_SE_REALISTIC, leakage_db=LEAKAGE_DB_R
                 rates[u] = cap(float(np.log2(1 + powgain[a, k] / (1 + leak))))
                 leak_loss.append(cap(float(np.log2(1 + powgain[a, k]))) - rates[u])
                 dist_served.append(D[a, k])
+                if "p_mW" in s:
+                    tx_dbm.append(10 * np.log10(s["p_mW"][a, k]))
             uid_rates.setdefault(u, []).append(rates[u])
         coverage_per_slot[t] = len(M) / len(s["uids"])
         se_per_slot[t] = sum(rates.values())
@@ -132,9 +135,11 @@ def evaluate_assignment(result, max_se=MAX_SE_REALISTIC, leakage_db=LEAKAGE_DB_R
         "median_mbps": float(np.median(x)) * mhz if x else 0.0,
         "p10_mbps": float(np.percentile(x, 10)) * mhz if x else 0.0,
         "mean_dist_m": float(np.mean(dist_served)) if dist_served else 0.0,
+        "tx_dbm_p10_50_90": [float(v) for v in np.percentile(tx_dbm, [10, 50, 90])] if tx_dbm else None,
         "antennas_used": float(np.mean([len(set(result["mapping"][t].values())) for t in range(T)])),
         "mean_load": float(np.mean(loads)) if loads else 0.0,
         "leakage_db": leakage_db,
+        "far_db": far_db,
         "p_adjacent": p_adj,
         "leak_hit_share": float(np.mean([x > 0.01 for x in leak_loss])) if leak_loss else 0.0,
         "leak_loss_mean": float(np.mean(leak_loss)) if leak_loss else 0.0,
@@ -163,7 +168,9 @@ def print_report_assignment(result, report):
     if changed and any(changed):
         K = len(result["snapshots"][0]["uids"])
         print(f"  Scenario: {report['n_ues']} different users over {T} timeslots, "
-              f"{np.mean(changed) / K:.0%} changed per timeslot on average")
+              f"{np.mean(changed) / K:.0%} changed per timeslot on average"
+              + (f", timeslots of {np.mean([s['slot_s'] for s in result['snapshots'][1:]]):.1f} s"
+                 if "slot_s" in result["snapshots"][-1] else ""))
     print(f"  SE: {report['total_weight'] / T:.2f} bits/s/Hz per slot   coverage {report['coverage_rate']:.0%}   "
           f"runtime {report['runtime_s'] * 1e3:.1f} ms")
     sizes = [s[1] for i in result["info"].values() for s in i["antennas"].values()]
@@ -182,8 +189,11 @@ def print_report_assignment(result, report):
               f"median {report['median_mbps']:.1f} Mbps")
     print(f"  Antennas: {report['antennas_used']:.1f} used per slot, {report['mean_load']:.2f} users each   "
           f"mean distance to serving antenna {report['mean_dist_m']:.0f} m")
+    if report.get("tx_dbm_p10_50_90"):
+        p10, p50, p90 = report["tx_dbm_p10_50_90"]
+        print(f"  UE transmit power (served users): 10% {p10:.1f} dBm   median {p50:.1f} dBm   90% {p90:.1f} dBm")
     if report["leakage_db"] is not None:
-        print(f"  Leakage ({report['leakage_db']:g} dB adjacent with p = {report['p_adjacent']:.2f}, else 43 dB): "
+        print(f"  Leakage ({report['leakage_db']:g} dB adjacent with p = {report['p_adjacent']:.2f}, else {report['far_db']:g} dB): "
               f"{report['leak_hit_share']:.0%} of "
               f"served users lose rate, mean loss {report['leak_loss_mean']:.2f}, "
               f"worst 10% lose {report['leak_loss_p90']:.2f} bits/s/Hz")

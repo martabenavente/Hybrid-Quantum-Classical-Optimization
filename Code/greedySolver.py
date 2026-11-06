@@ -232,21 +232,22 @@ def schedule_assignment(snapshots, capacity=4, range_m=200.0, alpha_quality=1.0,
 
 if __name__ == "__main__":
 
-    from dynamic_scenario import DynamicScenario, CARRIER_HZ
-    from buildConflictGraph import best_antennas, min_separation, leakage, adjacent_probability
+    from dynamic_scenario import (DynamicScenario, CARRIER_HZ, K_REALISTIC, L_REALISTIC, CAPACITY_REALISTIC,
+                                  CHANGE_RANGE, VEHICLE_SHARE)
+    from buildConflictGraph import best_antennas, leakage, adjacent_probability, LEAKAGE_DB_REALISTIC, FAR_DB_REALISTIC
     from evaluate import evaluate_assignment, print_report_assignment, print_assignment
 
     ## Scenario
-    K          = 120
-    L          = 30
+    K          = K_REALISTIC        ## 290 UEs/km2
+    L          = L_REALISTIC        ## 100 APs/km2
     T          = 10
     SEED       = 2
-    CHANGE     = (0.2, 0.5)
+    CHANGE     = CHANGE_RANGE       ## 3-9 s timeslots
     CHURN      = 0.5
-    MAX_MOVE_M = 90.0
+    VEHICLES   = VEHICLE_SHARE      ## the rest are pedestrians
 
     ## Antennas
-    CAPACITY   = 6
+    CAPACITY   = CAPACITY_REALISTIC ## 4 channels of 5 MHz
     RANGE_M    = 300.0
     BEST_APS   = 3
 
@@ -261,20 +262,18 @@ if __name__ == "__main__":
     MAX_SE     = 5.55               ## bits/s/Hz cap (uplink 64QAM)
 
     ## Constraints
-    MIN_SEP_M  = 25.0               ## blockage: users closer than this cannot share an antenna
     ALPHA_LEAK = 2.0                ## leakage: weight of the SE a pair loses by sharing an antenna
-    LEAKAGE_DB = 30.0               ## leakage into an adjacent channel
+    LEAKAGE_DB = LEAKAGE_DB_REALISTIC   ## leakage into an adjacent channel (27 dB)
+    FAR_DB     = FAR_DB_REALISTIC       ## leakage into channels further away (33 dB floor)
     P_ADJACENT = None               ## probability two users of an antenna are on adjacent channels. None = 2 / CAPACITY
 
     constraints = []
-    if MIN_SEP_M:
-        constraints.append(min_separation(MIN_SEP_M))
     p_adj = adjacent_probability(CAPACITY) if P_ADJACENT is None else P_ADJACENT
     if ALPHA_LEAK:
-        constraints.append(leakage(ALPHA_LEAK, LEAKAGE_DB, MAX_SE, p_adjacent=p_adj))
+        constraints.append(leakage(ALPHA_LEAK, LEAKAGE_DB, MAX_SE, p_adjacent=p_adj, far_db=FAR_DB))
 
     snapshots = DynamicScenario(
-        L=L, K=K, semilla=SEED, change_range=CHANGE, churn_share=CHURN, max_move_m=MAX_MOVE_M,
+        L=L, K=K, semilla=SEED, change_range=CHANGE, churn_share=CHURN, vehicle_share=VEHICLES,
         channel_Hz=CARRIER_HZ / CAPACITY,
     ).run(T)
     if ORACLE == "greedy":
@@ -289,7 +288,7 @@ if __name__ == "__main__":
         compatible=best_antennas(BEST_APS) if BEST_APS else None, oracle=oracle,
         max_candidates=MAX_QUBO_USERS,
     )
-    report = evaluate_assignment(result, max_se=MAX_SE, leakage_db=LEAKAGE_DB, p_adjacent=p_adj)
+    report = evaluate_assignment(result, max_se=MAX_SE, leakage_db=LEAKAGE_DB, p_adjacent=p_adj, far_db=FAR_DB)
 
     print(f"K={K} users, L={L} antennas, capacity {CAPACITY} ({CARRIER_HZ / CAPACITY / 1e6:g} MHz per user), "
           f"range {RANGE_M:g} m, T={T}, seed {SEED}, oracle {getattr(oracle, '__name__', ORACLE)}")
