@@ -85,7 +85,8 @@ def emulate(Qr):
 
 if __name__ == "__main__":
 
-    QUBOS = os.path.join("results", "qubos_K120_C6_seed2.json")       ## from buildQUBO.py
+    from dynamic_scenario import K_REALISTIC, CAPACITY_REALISTIC
+    QUBOS = os.path.join("results", f"qubos_K{K_REALISTIC}_C{CAPACITY_REALISTIC}_seed2.json")       ## from buildQUBO.py
     MAX_BRUTE = 22                   ## only for reduced QUBOs up to this size
     CROSS_CHECK = True               ## compare with qubo-solver's own fixing
     EMULATE = True                   ## QUBOs with shifted atoms on the emulator, with and without the shift
