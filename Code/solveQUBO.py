@@ -78,6 +78,7 @@ def solve_qubo(qubo, method="tabu_search", **solver_kwargs):
             "p_best": float(counts[i] / counts.sum()) if counts.sum() else 1.0,
             "energies": [float(e) for e in E],
             "counts": [int(c) for c in counts] if len(counts) == len(E) else [],
+            "bitstrings": X.astype(int).tolist(),
         })
     return X[i], meta
 
@@ -95,12 +96,16 @@ def solve_qubo_timeout(qubo, method, timeout_s, **solver_kwargs):
     if _POOL is None:
         _POOL = multiprocessing.Pool(1)
     job = _POOL.apply_async(solve_qubo, (qubo, method), solver_kwargs)
-    try:
-        return job.get(timeout_s)
-    except multiprocessing.TimeoutError:
-        _POOL.terminate()
-        _POOL = None
-        raise TimeoutError(f"{method} took more than {timeout_s:g} s")
+    ## Short waits against the wall clock: one long job.get(timeout_s) overran by more than
+    ## 6 minutes on a 1 h limit (17.11), possibly because its timer does not run while the PC sleeps.
+    deadline = time.time() + timeout_s
+    while not job.ready():
+        if time.time() > deadline:
+            _POOL.terminate()
+            _POOL = None
+            raise TimeoutError(f"{method} took more than {timeout_s:g} s")
+        job.wait(min(5.0, max(0.1, deadline - time.time())))
+    return job.get()
 
 
 def reduced_hubs(G, weights, max_degree=6, penalty_factor=1.5):
@@ -201,6 +206,7 @@ def make_qubo_oracle(method="tabu_search", capacity_in_qubo=False, penalty_facto
             meta = {**meta, "timed_out": True, "time_s": time.perf_counter() - t0}
         meta = {**meta, "live": live}
         E, counts = np.array(meta.pop("energies", [])), np.array(meta.pop("counts", []))
+        meta.pop("bitstrings", None)
         if reference and meta.get("atoms", 0) and len(E):
             e_ref = min(energy(qubo, solve_qubo(qubo, reference)[0]), E.min())
             meta.update({"e_ref": float(e_ref), "gap": float(E.min() - e_ref),
