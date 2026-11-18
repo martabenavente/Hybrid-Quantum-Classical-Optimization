@@ -50,6 +50,19 @@ def ground_state(Q):
     return X[int(np.argmin(np.einsum("si,ij,sj->s", X, Q, X)))]
 
 
+def ground_x(Qr):
+    """Brute force ground state of a small QUBO (no offset), in chunks of 2^16 states (no 2^n x n array)."""
+    n = Qr.shape[0]
+    best, best_x = np.inf, np.zeros(n)
+    for start in range(0, 2 ** n, 2 ** 16):
+        X = ((np.arange(start, min(start + 2 ** 16, 2 ** n))[:, None] >> np.arange(n)[None, :]) & 1).astype(float)
+        E = np.einsum("si,ij,sj->s", X, Qr, X)
+        i = int(np.argmin(E))
+        if E[i] < best:
+            best, best_x = E[i], X[i]
+    return best_x
+
+
 def lift(x_live, live, fixed, N):
     x = np.zeros(N)
     for i, val in fixed.items():

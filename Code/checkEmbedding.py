@@ -474,13 +474,12 @@ if __name__ == "__main__":
     import logging
     logging.disable(logging.WARNING)
 
-    from dynamic_scenario import K_REALISTIC, CAPACITY_REALISTIC
-    QUBOS = os.path.join("results", f"qubos_K{K_REALISTIC}_C{CAPACITY_REALISTIC}_seed2.json")       ## from buildQUBO.py
+    QUBOS = os.path.join("results", "qubos_S400_UE1250_AP400_C4_B10_seed2.json")       ## from buildQUBO.py (default scenario)
     LIMIT = None                                                       ## None = all
     HUB_DEGREE, MAX_HUBS = 6, 2      ## hub split: users with more couplings are decided by branching
     REDUCED = True                   ## True: check the QUBO qubo-solver embeds (after variable fixing); False: the full QUBO
     HUB_POLICY = "defer"             ## None or "defer": as make_qubo_oracle(hub_policy=...) (needs REDUCED)
-    SHOW = True                      ## True: also open the figures in windows (the script waits until they are closed)
+    SHOW = False                     ## True: also open the figures in windows (the script waits until they are closed)
     REUSE_FULL = False               ## True: take the whole-QUBO check from the last saved run (only the split is redone)
     OUT = QUBOS.replace("qubos_", "embedding_check_" + ("reduced_" if REDUCED else "")
                         + (f"{HUB_POLICY}_" if HUB_POLICY else ""))

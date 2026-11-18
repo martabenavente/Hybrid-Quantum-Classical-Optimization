@@ -8,23 +8,10 @@ import numpy as np
 import functionsSetup as fs
 from buildConflictGraph import adjacent_probability, best_antennas, leakage, LEAKAGE_DB_REALISTIC, FAR_DB_REALISTIC
 from buildQUBO import build_antenna_qubo, energy
-from checkFixing import hansen_recursive, lift
+from checkFixing import ground_x, hansen_recursive, lift
 from dynamic_scenario import DynamicScenario
 from greedySolver import assign_users_to_antennas, greedy_oracle
-from solveQUBO import solve_qubo, solve_qubo_timeout
-
-
-def ground_x(Qr):
-    """Brute force ground state of a small QUBO (no offset), in chunks of 2^16 states."""
-    n = Qr.shape[0]
-    best, best_x = np.inf, np.zeros(n)
-    for start in range(0, 2 ** n, 2 ** 16):
-        X = ((np.arange(start, min(start + 2 ** 16, 2 ** n))[:, None] >> np.arange(n)[None, :]) & 1).astype(float)
-        E = np.einsum("si,ij,sj->s", X, Qr, X)
-        i = int(np.argmin(E))
-        if E[i] < best:
-            best, best_x = E[i], X[i]
-    return best_x
+from solveQUBO import linear_correction, register_for, run_on_register, solve_qubo, solve_qubo_timeout
 
 
 def exact_energy(qubo, max_live=22):
@@ -123,56 +110,6 @@ def dmm_correction(Qr, U, margin):
     res = linprog(np.concatenate([np.zeros(n), np.ones(n)]), A_ub=A, b_ub=ub,
                   bounds=[(None, None)] * n + [(0, None)] * n, method="highs")
     return (res.x[:n] if res.success else None), x_star
-
-
-def linear_correction(Qr, U, m):
-    """
-    Diagonal compensating the register's coupling errors without knowing the optimum: each wrong coupling
-    (2 U_ij instead of 2 Q_ij) linearised around occupations m (x_i x_j ~ x_i m_j + x_j m_i - m_i m_j):
-    D_i = Q_ii + sum_j 2 (Q_ij - U_ij) m_j. m = 1/2 everywhere is the least-squares fit over all states.
-    """
-    E = 2 * (Qr - U)
-    np.fill_diagonal(E, 0.0)
-    return np.diag(Qr) + E @ np.asarray(m, dtype=float)
-
-
-def register_for(Qr, config=None):
-    """qubo-solver's register for Qr: (register, U in variable order, qubit position -> variable index)."""
-    import torch
-    from qubosolver import Instance, QuantumSolvingConfig
-    from qubosolver.solver._embedder import _get_embedder
-    config = config or QuantumSolvingConfig()
-    reg = _get_embedder(Instance(matrix=torch.tensor(Qr, dtype=torch.float32)), config, backend=None).embed()
-    var = [int(i) for i in reg.qubits_ids]                ## bitstring position k <-> variable var[k]
-    order = np.argsort(var)
-    U = np.asarray(reg.interaction_matrix(), dtype=float)[np.ix_(order, order)]
-    return reg, U, var
-
-
-def run_on_register(D, Qr, reg, var, config=None):
-    """
-    The atoms on a fixed register, with the drive built from the diagonal D (proportional_diagonal):
-    qubo-solver's own compile and backend, without its embedder. Returns (X in variable order, counts, r)
-    with r the drive's detuning rescale (1 = the diagonal reached the atoms unscaled).
-    """
-    import torch
-    from qubosolver import Instance, QuantumSolvingConfig, solving
-    from qubosolver.drive_shaping import proportional_diagonal
-    from qubosolver.drive_shaping._device_specs import detuning_amplitude_ratio, max_virtual_amplitude
-    config = config or QuantumSolvingConfig()
-    M = Qr.copy()
-    np.fill_diagonal(M, D)
-    inst = Instance(matrix=torch.tensor(M, dtype=torch.float32))
-    drive = proportional_diagonal.build_drive(inst, reg, device=config.device, dmm=True, kappa=1.0)
-    program = solving.analog_quantum_sampling.compile(reg, drive, config.device, default_sequence_duration=6000)
-    counter = config.backend.run(program).results().final_bitstrings
-    X = np.zeros((len(counter), len(var)))
-    for row, b in enumerate(counter):
-        X[row, var] = [int(ch) for ch in b]
-    d = np.abs(0.5 * np.asarray(D))
-    omega = min(float(d.max()), max_virtual_amplitude(config.device, reg))
-    r = min(1.0, detuning_amplitude_ratio(config.device) * omega * (1 - 1e-3) / float(d.max()))
-    return X, np.array(list(counter.values())), r
 
 
 def collect(P, seeds, stats=None):

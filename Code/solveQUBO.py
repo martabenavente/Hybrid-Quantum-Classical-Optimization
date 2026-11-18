@@ -30,11 +30,112 @@ def brute_force(qubo, max_vars=22):
     return best_x, best_e
 
 
+def linear_correction(Qr, U, m):
+    """
+    Diagonal compensating the register's coupling errors without knowing the optimum: each wrong coupling
+    (2 U_ij instead of 2 Q_ij) linearised around occupations m (x_i x_j ~ x_i m_j + x_j m_i - m_i m_j):
+    D_i = Q_ii + sum_j 2 (Q_ij - U_ij) m_j. Around a state m (0/1), the atoms' problem then matches Qr
+    for the flips of single users; m = 1/2 everywhere is the least-squares fit over all states.
+    """
+    E = 2 * (Qr - U)
+    np.fill_diagonal(E, 0.0)
+    return np.diag(Qr) + E @ np.asarray(m, dtype=float)
+
+
+def register_for(Qr, config=None):
+    """
+    qubo-solver's register for Qr: (register, U in variable order, qubit position -> variable index).
+    U comes in the QUBO's units (U_ij ~ Q_ij). BLaDE is not deterministic and depends on the diagonal,
+    so a correction is only valid on the register it was computed for.
+    """
+    import torch
+    from qubosolver import Instance, QuantumSolvingConfig
+    from qubosolver.solver._embedder import _get_embedder
+    config = config or QuantumSolvingConfig()
+    reg = _get_embedder(Instance(matrix=torch.tensor(Qr, dtype=torch.float32)), config, backend=None).embed()
+    var = [int(i) for i in reg.qubits_ids]                ## bitstring position k <-> variable var[k]
+    order = np.argsort(var)
+    U = np.asarray(reg.interaction_matrix(), dtype=float)[np.ix_(order, order)]
+    return reg, U, var
+
+
+def run_on_register(D, Qr, reg, var, config=None):
+    """
+    The atoms on a fixed register, with the drive built from the diagonal D (proportional_diagonal):
+    qubo-solver's own compile and backend, without its embedder. Returns (X in variable order, counts, r)
+    with r the drive's detuning rescale (1 = the diagonal reached the atoms unscaled).
+    """
+    import torch
+    from qubosolver import Instance, QuantumSolvingConfig, solving
+    from qubosolver.drive_shaping import proportional_diagonal
+    from qubosolver.drive_shaping._device_specs import detuning_amplitude_ratio, max_virtual_amplitude
+    config = config or QuantumSolvingConfig()
+    M = Qr.copy()
+    np.fill_diagonal(M, D)
+    inst = Instance(matrix=torch.tensor(M, dtype=torch.float32))
+    drive = proportional_diagonal.build_drive(inst, reg, device=config.device, dmm=True, kappa=1.0)
+    program = solving.analog_quantum_sampling.compile(reg, drive, config.device, default_sequence_duration=6000)
+    counter = config.backend.run(program).results().final_bitstrings
+    X = np.zeros((len(counter), len(var)))
+    for row, b in enumerate(counter):
+        X[row, var] = [int(ch) for ch in b]
+    d = np.abs(0.5 * np.asarray(D))
+    omega = min(float(d.max()), max_virtual_amplitude(config.device, reg))
+    r = min(1.0, detuning_amplitude_ratio(config.device) * omega * (1 - 1e-3) / float(d.max()))
+    return X, np.array(list(counter.values())), r
+
+
+def solve_two_pass(qubo, min_atoms=6, **solver_kwargs):
+    """
+    quantum_2pass: variable fixing (as qubo-solver's preprocessing), then the atoms on one register
+    (proportional_diagonal drive), no postprocessing. From min_atoms live variables, a second run on the
+    same register with the diagonal corrected for the register's coupling errors around the first run's
+    best shot (linear_correction). Shots of both runs are pooled. Needs a device with DMM.
+    Returns (x, meta) as solve_qubo, with the best energy of each pass in meta.
+    """
+    from checkFixing import hansen_recursive, lift
+    from qubosolver import QuantumSolvingConfig
+    t0 = time.perf_counter()
+    Q, N = qubo["Q"], qubo["Q"].shape[0]
+    fixed, _, shift, live = hansen_recursive(Q)
+    n = len(live)
+    Qr = Q[np.ix_(live, live)] + np.diag(shift[live])
+    if n <= 1:                                     ## nothing for the atoms: the fixing (and one sign) decides
+        x_live = (np.diag(Qr) < 0).astype(float)
+        return lift(x_live, live, fixed, N), {"time_s": time.perf_counter() - t0, "atoms": 0}
+    config = QuantumSolvingConfig(**solver_kwargs)
+    reg, U, var = register_for(Qr, config)
+    full = lambda X: np.array([lift(x, live, fixed, N) for x in X])
+
+    X1, c1, r1 = run_on_register(np.diag(Qr), Qr, reg, var, config)
+    E1 = energy(qubo, full(X1))
+    runs, meta = [(X1, c1)], {"pass1_best": float(E1.min()), "rescale": [r1]}
+    if n >= min_atoms:
+        X2, c2, r2 = run_on_register(linear_correction(Qr, U, X1[int(np.argmin(E1))]), Qr, reg, var, config)
+        runs.append((X2, c2))
+        meta.update({"pass2_best": float(energy(qubo, full(X2)).min()), "rescale": [r1, r2]})
+
+    pooled = {}
+    for X, c in runs:
+        for x, k in zip(X, c):
+            pooled[tuple(x.astype(int))] = pooled.get(tuple(x.astype(int)), 0) + int(k)
+    X = np.array(list(pooled), dtype=float)
+    counts = np.array(list(pooled.values()))
+    Xf = full(X)
+    E = energy(qubo, Xf)
+    i = int(np.argmin(E))
+    meta.update({"time_s": time.perf_counter() - t0, "atoms": n, "passes": len(runs),
+                 "shots": int(counts.sum()), "distinct": int(len(X)), "p_best": float(counts[i] / counts.sum()),
+                 "energies": [float(e) for e in E], "counts": [int(k) for k in counts],
+                 "bitstrings": Xf.astype(int).tolist()})
+    return Xf[i], meta
+
+
 def solve_qubo(qubo, method="tabu_search", **solver_kwargs):
     """
     Lowest-energy state found by 'method' (brute force, tabu search,
     simulated annealing, quantum + pre/postprocessing, quantum_pre (preprocessing
-    only, so the state comes from the atoms) or quantum_raw).
+    only, so the state comes from the atoms), quantum_raw, or quantum_2pass (solve_two_pass)).
     Returns (x, meta): x the 0/1 vector, meta with time_s and, for the quantum
     methods, atoms (0 if qubo-solver solved it without the emulator: trivial or
     fully fixed by preprocessing), shots, distinct bitstrings, p_best (share of
@@ -47,6 +148,8 @@ def solve_qubo(qubo, method="tabu_search", **solver_kwargs):
     if method == "brute_force":
         x, _ = brute_force(qubo)
         return x, {"time_s": time.perf_counter() - t0}
+    if method == "quantum_2pass":
+        return solve_two_pass(qubo, **solver_kwargs)
 
     import torch
     from qubosolver import ClassicalSolvingConfig, Instance, QuantumSolvingConfig, Solver, SolverConfig
@@ -108,10 +211,13 @@ def solve_qubo_timeout(qubo, method, timeout_s, **solver_kwargs):
     return job.get()
 
 
-def reduced_hubs(G, weights, max_degree=6, penalty_factor=1.5):
-    """Users with more than max_degree couplings after the variable fixing, and the users left."""
+def reduced_hubs(G, weights, max_degree=6, penalty_factor=1.5, user_cost=0.0):
+    """Users with more than max_degree couplings after the variable fixing, and the users left.
+    user_cost: per-user cost on the diagonal before the fixing (as the QUBO that will be solved)."""
     from checkFixing import hansen_recursive
     q = build_antenna_qubo(G, weights, None, penalty_factor)
+    if user_cost:
+        q = with_user_penalty(q, user_cost)
     _, _, _, live = hansen_recursive(q["Q"])
     A = q["Q"][np.ix_(live, live)] != 0
     np.fill_diagonal(A, False)
@@ -120,11 +226,11 @@ def reduced_hubs(G, weights, max_degree=6, penalty_factor=1.5):
         {q["users"][i] for i in live}
 
 
-def defer_hubs(G, weights, max_degree=6, penalty_factor=1.5):
-    """G without its hubs. Returns (G, removed)."""
+def defer_hubs(G, weights, max_degree=6, penalty_factor=1.5, user_cost=0.0):
+    """G without its hubs. Returns (G, removed). user_cost: hubs found on the QUBO with that per-user cost."""
     removed = []
     while True:
-        hubs, _ = reduced_hubs(G, weights, max_degree, penalty_factor)
+        hubs, _ = reduced_hubs(G, weights, max_degree, penalty_factor, user_cost)
         if not hubs:
             return G, removed
         removed.append(hubs[0])
@@ -160,8 +266,69 @@ def truncate_hubs(G, weights, max_degree=6, penalty_factor=1.5):
         G.remove_edge(h, min(soft, key=lambda v: (G.edges[h, v]["weight"], v)))
 
 
+def with_user_penalty(qubo, lam):
+    """The QUBO with a cost lam per selected user (lam added to the users' diagonal): capacity as a
+    Lagrange multiplier. Only the diagonal changes, so no couplings (and no atom geometry) are added."""
+    shift = np.zeros(qubo["Q"].shape[0])
+    shift[:qubo["n_users"]] = lam
+    return {**qubo, "Q": qubo["Q"] + np.diag(shift)}
+
+
+def weight_multiplier(qubo, capacity):
+    """
+    Per-user cost without solving anything: the (capacity+1)-th largest user weight, so roughly only the
+    'capacity' heaviest users keep a positive net weight. 0 if the antenna has at most 'capacity' users.
+    """
+    w = np.sort(-np.diag(qubo["Q"])[:qubo["n_users"]])[::-1]
+    return float(w[capacity]) if len(w) > capacity else 0.0
+
+
+def exact_multiplier(qubo, capacity, max_live=16, iters=20):
+    """
+    Measurement only (it solves the problem classically): the smallest per-user cost whose QUBO optimum
+    has at most 'capacity' users, by bisection with exact solves. Returns (lam, x_above, x_at): the optima
+    just below lam (more than capacity users, to be pruned) and at lam. None if a solve has > max_live.
+    """
+    from checkFixing import ground_x, hansen_recursive, lift
+    N, n = qubo["Q"].shape[0], qubo["n_users"]
+
+    def solve_at(lam):
+        Q = with_user_penalty(qubo, lam)["Q"]
+        fixed, _, shift, live = hansen_recursive(Q)
+        if len(live) > max_live:
+            return None
+        return lift(ground_x(Q[np.ix_(live, live)] + np.diag(shift[live])), live, fixed, N)
+
+    x = solve_at(0.0)
+    if x is None:
+        return None
+    if x[:n].sum() <= capacity:
+        return 0.0, x, x
+    lo, hi, x_lo = 0.0, float(-np.diag(qubo["Q"])[:n].max()) + 1e-6, x
+    x_hi = solve_at(hi)
+    for _ in range(iters):
+        mid = 0.5 * (lo + hi)
+        x = solve_at(mid)
+        if x is None:
+            return None
+        if x[:n].sum() > capacity:
+            lo, x_lo = mid, x
+        else:
+            hi, x_hi = mid, x
+    return hi, x_lo, x_hi
+
+
+def prune_to_capacity(G, weights, S, capacity):
+    """assign_users_to_antennas' 'objective' prune: drop the user whose removal leaves the best value."""
+    S = list(S)
+    while len(S) > capacity:
+        S.remove(max(S, key=lambda k: (antenna_objective(G, weights, [x for x in S if x != k]), k)))
+    return S
+
+
 def make_qubo_oracle(method="tabu_search", capacity_in_qubo=False, penalty_factor=1.5, hub_policy=None,
                      max_degree=6, timeout_s=None, max_atoms=None, reference=None, slow_s=None, verbose=False,
+                     prune_shots=False, capacity_penalty=None, penalty_fraction=1.0, cost_aware_defer=False,
                      **solver_kwargs):
     """
     Oracle with the signature of greedy_oracle: oracle(G, weights, capacity) -> users.
@@ -179,20 +346,28 @@ def make_qubo_oracle(method="tabu_search", capacity_in_qubo=False, penalty_facto
                  e_ref, gap (sampled best - e_ref), p_ref (share of shots at or below e_ref)
       slow_s:    problems slower than slow_s (or timed out) are kept in oracle.slow as problem records
       verbose:   print each QUBO that reaches the atoms before solving it
+      prune_shots: prune every distinct shot to capacity and return the best pruned set (instead of
+                 pruning only the lowest-energy shot); prune_gain in meta = value gained by it
+    capacity_penalty: None, or "weight": a cost per selected user (weight_multiplier, no solving) added
+    to the diagonal so the optimum keeps close to 'capacity' users; lambda in meta.
+      penalty_fraction: lambda = penalty_fraction * weight_multiplier of the antenna's full QUBO
+                        (calibration: the exact multiplier is ~0.7x, 0.5 keeps the loss < 1%)
+      cost_aware_defer: hubs found on the QUBO with the cost (else on the QUBO without it)
 
     oracle.calls collects, per call: users, variables, feasible as returned, hubs, time, meta.
     """
     quantum = method.startswith("quantum")
 
     def solve(qubo):
-        """(x, meta) of 'method', with the atom cap, time limit and reference of the quantum methods."""
+        """(x, meta, shots) of 'method', with the atom cap, time limit and reference of the quantum methods.
+        shots: the distinct sampled bitstrings (quantum methods on the atoms), else None."""
         if not quantum:
-            return solve_qubo(qubo, method, **solver_kwargs)
+            return (*solve_qubo(qubo, method, **solver_kwargs), None)
         from checkFixing import hansen_recursive
         live = len(hansen_recursive(qubo["Q"])[3])
         if max_atoms is not None and live > max_atoms:
             x, meta = solve_qubo(qubo, reference, **solver_kwargs)
-            return x, {**meta, "live": live, "too_big": True}
+            return x, {**meta, "live": live, "too_big": True}, None
         if verbose and live:
             print(f"      {method}: {qubo['Q'].shape[0]} variables, {live} live after fixing", flush=True)
         t0 = time.perf_counter()
@@ -206,35 +381,59 @@ def make_qubo_oracle(method="tabu_search", capacity_in_qubo=False, penalty_facto
             meta = {**meta, "timed_out": True, "time_s": time.perf_counter() - t0}
         meta = {**meta, "live": live}
         E, counts = np.array(meta.pop("energies", [])), np.array(meta.pop("counts", []))
-        meta.pop("bitstrings", None)
+        shots = meta.pop("bitstrings", None)
         if reference and meta.get("atoms", 0) and len(E):
             e_ref = min(energy(qubo, solve_qubo(qubo, reference)[0]), E.min())
             meta.update({"e_ref": float(e_ref), "gap": float(E.min() - e_ref),
                          "p_ref": float(counts[E <= e_ref + 1e-6].sum() / counts.sum()) if len(counts) else None})
-        return x, meta
+        return x, meta, (shots if len(E) else None)
 
     def oracle(G, weights, capacity):
         if G.number_of_nodes() == 0:
             return []
         G_q, deferred = G, []
+        lam = 0.0
+        if capacity_penalty == "weight":
+            lam = penalty_fraction * weight_multiplier(build_antenna_qubo(G, weights, None, penalty_factor), capacity)
         if hub_policy == "defer":
-            G_q, deferred = defer_hubs(G, weights, max_degree, penalty_factor)
+            G_q, deferred = defer_hubs(G, weights, max_degree, penalty_factor, lam if cost_aware_defer else 0.0)
         elif hub_policy == "truncate":
             G_q = truncate_hubs(G, weights, max_degree, penalty_factor)
-        S, qubo, feasible, meta = [], None, True, {}
+
+        def finish(S):
+            """Hard pairs dropped (lighter user first), deferred hubs added back."""
+            S = list(S)
+            for u, v in itertools.combinations(sorted(S, key=lambda k: -weights[k]), 2):
+                if u in S and v in S and G.has_edge(u, v) and G.edges[u, v]["hard"]:
+                    S.remove(v)
+            return add_back(G, weights, S, deferred)
+
+        S, qubo, feasible, meta, shots = [], None, True, {}, None
         if G_q.number_of_nodes():
             qubo = build_antenna_qubo(G_q, weights, capacity if capacity_in_qubo else None, penalty_factor)
-            x, meta = solve(qubo)
+            if lam > 0:
+                qubo = with_user_penalty(qubo, lam)
+            x, meta, shots = solve(qubo)
+            meta = {**meta, "lambda": lam}
             if slow_s is not None and (meta.get("timed_out") or meta.get("time_s", 0) > slow_s):
                 from buildQUBO import problem_record
                 oracle.slow.append({**problem_record(None, G_q, weights, capacity, qubo),
                                     "method": method, "meta": meta})
             S = decode(qubo, x)
             feasible = antenna_objective(G, weights, S) > -np.inf
-        for u, v in itertools.combinations(sorted(S, key=lambda k: -weights[k]), 2):
-            if u in S and v in S and G.has_edge(u, v) and G.edges[u, v]["hard"]:
-                S.remove(v)
-        S = add_back(G, weights, S, deferred)
+        S = finish(S)
+        if prune_shots and shots:
+            ## every distinct shot pruned to capacity; the best pruned set wins (ties: the lower-energy shot)
+            base = antenna_objective(G, weights, prune_to_capacity(G, weights, S, capacity))
+            best, best_S = base, None
+            for b in sorted(shots, key=lambda b: energy(qubo, np.array(b, dtype=float))):
+                T = prune_to_capacity(G, weights, finish(decode(qubo, np.array(b, dtype=float))), capacity)
+                v = antenna_objective(G, weights, T)
+                if v > best + 1e-12:
+                    best, best_S = v, T
+            if best_S is not None:
+                S = best_S
+            meta = {**meta, "prune_gain": float(best - base)}
         oracle.calls.append({"users": G.number_of_nodes(), "variables": qubo["Q"].shape[0] if qubo else 0,
                              "feasible": feasible, "deferred": len(deferred),
                              "dropped_couplings": G.number_of_edges() - G_q.number_of_edges() if hub_policy == "truncate" else 0,
