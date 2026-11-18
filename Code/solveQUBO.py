@@ -32,12 +32,13 @@ def brute_force(qubo, max_vars=22):
 
 def solve_qubo(qubo, method="tabu_search", **solver_kwargs):
     """
-    Lowest-energy state found by 'method' (brute force, tabu search, 
-    simulated annealing, quantum + pre/postprocessing or quantum_raw).
+    Lowest-energy state found by 'method' (brute force, tabu search,
+    simulated annealing, quantum + pre/postprocessing, quantum_pre (preprocessing
+    only, so the state comes from the atoms) or quantum_raw).
     Returns (x, meta): x the 0/1 vector, meta with time_s and, for the quantum
     methods, atoms (0 if qubo-solver solved it without the emulator: trivial or
     fully fixed by preprocessing), shots, distinct bitstrings, p_best (share of
-    shots on the returned state).
+    shots on the returned state), energies and counts of the distinct bitstrings.
     """
     N = qubo["Q"].shape[0]
     t0 = time.perf_counter()
@@ -50,21 +51,22 @@ def solve_qubo(qubo, method="tabu_search", **solver_kwargs):
     import torch
     from qubosolver import ClassicalSolvingConfig, Instance, QuantumSolvingConfig, Solver, SolverConfig
 
-    quantum = method in ("quantum", "quantum_raw")
+    quantum = method in ("quantum", "quantum_pre", "quantum_raw")
     if quantum:
         from qubosolver.drive_shaping._device_specs import support_dmm
-        raw = method == "quantum_raw"
         solving = QuantumSolvingConfig(**solver_kwargs)
         if not support_dmm(solving.device):
             warnings.warn(f"device {solving.device} has no DMM: every atom gets the same detuning, so the "
                           "QUBO diagonal, including the shifts from variables fixed to 1, does not reach the atoms")
-        config = SolverConfig(solving=solving, preprocessing=not raw, postprocessing=not raw)
+        config = SolverConfig(solving=solving, preprocessing=method != "quantum_raw",
+                              postprocessing=method == "quantum")
     else:
         config = SolverConfig(solving=ClassicalSolvingConfig(algorithm=method, **solver_kwargs))
     solver = Solver(Instance(matrix=torch.tensor(qubo["Q"], dtype=torch.float32)), config)
     solution = solver.solve()
     X = solution.bitstrings.detach().cpu().numpy().astype(float)
-    i = int(np.argmin(energy(qubo, X)))
+    E = energy(qubo, X)
+    i = int(np.argmin(E))
     meta = {"time_s": time.perf_counter() - t0}
     if quantum:
         register = getattr(solver._solver, "_cached_register", None)
@@ -74,8 +76,31 @@ def solve_qubo(qubo, method="tabu_search", **solver_kwargs):
             "shots": int(counts.sum()),
             "distinct": int(len(X)),
             "p_best": float(counts[i] / counts.sum()) if counts.sum() else 1.0,
+            "energies": [float(e) for e in E],
+            "counts": [int(c) for c in counts] if len(counts) == len(E) else [],
         })
     return X[i], meta
+
+
+_POOL = None
+
+
+def solve_qubo_timeout(qubo, method, timeout_s, **solver_kwargs):
+    """
+    solve_qubo in a worker process, killed after timeout_s (raises TimeoutError).
+    The worker is kept between calls, so torch and qubo-solver load only once.
+    """
+    import multiprocessing
+    global _POOL
+    if _POOL is None:
+        _POOL = multiprocessing.Pool(1)
+    job = _POOL.apply_async(solve_qubo, (qubo, method), solver_kwargs)
+    try:
+        return job.get(timeout_s)
+    except multiprocessing.TimeoutError:
+        _POOL.terminate()
+        _POOL = None
+        raise TimeoutError(f"{method} took more than {timeout_s:g} s")
 
 
 def reduced_hubs(G, weights, max_degree=6, penalty_factor=1.5):
@@ -131,7 +156,8 @@ def truncate_hubs(G, weights, max_degree=6, penalty_factor=1.5):
 
 
 def make_qubo_oracle(method="tabu_search", capacity_in_qubo=False, penalty_factor=1.5, hub_policy=None,
-                     max_degree=6, **solver_kwargs):
+                     max_degree=6, timeout_s=None, max_atoms=None, reference=None, slow_s=None, verbose=False,
+                     **solver_kwargs):
     """
     Oracle with the signature of greedy_oracle: oracle(G, weights, capacity) -> users.
 
@@ -139,11 +165,48 @@ def make_qubo_oracle(method="tabu_search", capacity_in_qubo=False, penalty_facto
     solution breaks a hard edge, the user of the pair with the lowest weight is dropped.
     capacity_in_qubo=False: capacity is left to the prune step of  assign_users_to_antennas,
     which works better for every solver.
-    hub_policy: None, "defer" or "truncate" for users with more than max_degree 
+    hub_policy: None, "defer" or "truncate" for users with more than max_degree
     couplings after the variable fixing.
+    Quantum methods only:
+      timeout_s: solve in a worker process, killed after timeout_s; the call falls back to 'reference'
+      max_atoms: QUBOs with more live variables after the fixing go to 'reference' without the emulator
+      reference: classical method (e.g. "tabu_search") also solved on every QUBO that reaches the atoms:
+                 e_ref, gap (sampled best - e_ref), p_ref (share of shots at or below e_ref)
+      slow_s:    problems slower than slow_s (or timed out) are kept in oracle.slow as problem records
+      verbose:   print each QUBO that reaches the atoms before solving it
 
     oracle.calls collects, per call: users, variables, feasible as returned, hubs, time, meta.
     """
+    quantum = method.startswith("quantum")
+
+    def solve(qubo):
+        """(x, meta) of 'method', with the atom cap, time limit and reference of the quantum methods."""
+        if not quantum:
+            return solve_qubo(qubo, method, **solver_kwargs)
+        from checkFixing import hansen_recursive
+        live = len(hansen_recursive(qubo["Q"])[3])
+        if max_atoms is not None and live > max_atoms:
+            x, meta = solve_qubo(qubo, reference, **solver_kwargs)
+            return x, {**meta, "live": live, "too_big": True}
+        if verbose and live:
+            print(f"      {method}: {qubo['Q'].shape[0]} variables, {live} live after fixing", flush=True)
+        t0 = time.perf_counter()
+        try:
+            if timeout_s is None:
+                x, meta = solve_qubo(qubo, method, **solver_kwargs)
+            else:
+                x, meta = solve_qubo_timeout(qubo, method, timeout_s, **solver_kwargs)
+        except TimeoutError:
+            x, meta = solve_qubo(qubo, reference, **solver_kwargs)
+            meta = {**meta, "timed_out": True, "time_s": time.perf_counter() - t0}
+        meta = {**meta, "live": live}
+        E, counts = np.array(meta.pop("energies", [])), np.array(meta.pop("counts", []))
+        if reference and meta.get("atoms", 0) and len(E):
+            e_ref = min(energy(qubo, solve_qubo(qubo, reference)[0]), E.min())
+            meta.update({"e_ref": float(e_ref), "gap": float(E.min() - e_ref),
+                         "p_ref": float(counts[E <= e_ref + 1e-6].sum() / counts.sum()) if len(counts) else None})
+        return x, meta
+
     def oracle(G, weights, capacity):
         if G.number_of_nodes() == 0:
             return []
@@ -155,7 +218,11 @@ def make_qubo_oracle(method="tabu_search", capacity_in_qubo=False, penalty_facto
         S, qubo, feasible, meta = [], None, True, {}
         if G_q.number_of_nodes():
             qubo = build_antenna_qubo(G_q, weights, capacity if capacity_in_qubo else None, penalty_factor)
-            x, meta = solve_qubo(qubo, method, **solver_kwargs)
+            x, meta = solve(qubo)
+            if slow_s is not None and (meta.get("timed_out") or meta.get("time_s", 0) > slow_s):
+                from buildQUBO import problem_record
+                oracle.slow.append({**problem_record(None, G_q, weights, capacity, qubo),
+                                    "method": method, "meta": meta})
             S = decode(qubo, x)
             feasible = antenna_objective(G, weights, S) > -np.inf
         for u, v in itertools.combinations(sorted(S, key=lambda k: -weights[k]), 2):
@@ -167,7 +234,7 @@ def make_qubo_oracle(method="tabu_search", capacity_in_qubo=False, penalty_facto
                              "dropped_couplings": G.number_of_edges() - G_q.number_of_edges() if hub_policy == "truncate" else 0,
                              **meta})
         return sorted(S, key=lambda k: -weights[k])
-    oracle.calls = []
+    oracle.calls, oracle.slow = [], []
     oracle.__name__ = f"qubo_{method}" + ("_capacity" if capacity_in_qubo else "") + (f"_{hub_policy}" if hub_policy else "")
     return oracle
 
