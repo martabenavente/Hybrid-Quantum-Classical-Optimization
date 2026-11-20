@@ -263,7 +263,7 @@ if __name__ == "__main__":
     from buildConflictGraph import leakage, best_antennas, adjacent_probability, LEAKAGE_DB_REALISTIC, FAR_DB_REALISTIC
     from greedySolver import greedy_oracle, assign_users_to_antennas
 
-    ## Same setup as the pipeline (runPipeline.py default scenario)
+    ## Same setup as pipeline
     SIDE_M, UE_DENSITY, AP_DENSITY, CARRIER = 400.0, 1250, 400, 100e6   ## patch side, users/km2, antennas/km2
     T, SEED = 10, 2
     CAPACITY, RANGE_M, BEST_APS, MAX_QUBO_USERS = 4, 300.0, 10, 25
@@ -277,7 +277,7 @@ if __name__ == "__main__":
     EXAMPLE = None                    ## (slot, antenna) to show in full, None: the largest QUBO
     OUT = os.path.join("results", f"qubos_S{SIDE_M:g}_UE{UE_DENSITY}_AP{AP_DENSITY}_C{CAPACITY}_B{BEST_APS}_seed{SEED}.json")
 
-    ## 1. The per-antenna problems of a run (each oracle call: graph, weights, capacity)
+    ## Per antenna problems of a run
     constraints = [leakage(ALPHA_LEAK, LEAKAGE_DB, MAX_SE, p_adjacent=P_ADJACENT, far_db=FAR_DB)]
     snapshots = DynamicScenario(L=L, K=K, semilla=SEED, change_range=CHANGE_RANGE, vehicle_share=VEHICLE_SHARE,
                                 channel_Hz=CARRIER / CAPACITY, fast_shadow=True).run(T)
@@ -295,7 +295,6 @@ if __name__ == "__main__":
             max_se=MAX_SE, constraints=constraints, compatible=best_antennas(BEST_APS),
             oracle=collect, max_candidates=MAX_QUBO_USERS)
 
-    ## 2. Their QUBOs
     qubos = [build_antenna_qubo(G, w, cap if CAPACITY_IN_QUBO else None, PENALTY_FACTOR)
              for _, G, w, cap in problems]
     print(f"K={K}, L={L}, T={T}, seed {SEED}, capacity {CAPACITY} "
@@ -305,7 +304,7 @@ if __name__ == "__main__":
     print(f"  w_u = {ALPHA_QUALITY:g} * SE(u,a) / {MAX_SE:g} + {ALPHA_CONTINUITY:g} * [a served u in s-1]   "
           f"J_uv = {ALPHA_LEAK:g} * expected SE lost to leakage (adjacent with p = {P_ADJACENT:.2f}) / {MAX_SE:g}")
 
-    ## 3. One QUBO in full
+    ## One QUBO
     if EXAMPLE is None:
         i_ex = max(range(len(qubos)), key=lambda i: (qubos[i]["Q"].shape[0], problems[i][1].number_of_edges()))
     else:
@@ -314,7 +313,7 @@ if __name__ == "__main__":
     print()
     print_qubo(G_ex, w_ex, qubos[i_ex], f"Example: slot {t_ex}, antenna {G_ex.graph['antenna']}, capacity {cap_ex}")
 
-    ## 4. All QUBOs
+    ## All QUBOs
     S = [qubo_summary(q) for q in qubos]
     v = np.array([s["variables"] for s in S])
     over = sum(G.number_of_nodes() > cap for _, G, _, cap in problems)
@@ -326,8 +325,7 @@ if __name__ == "__main__":
           f"[{min(s['coeff_min'] for s in S):.3f}, {max(s['coeff_max'] for s in S):.2f}]   "
           f"off-diagonal >= 0 in all: {all(s['off_diagonal_nonnegative'] for s in S)}")
 
-    ## 5. Check and reference values.
-    ##    References saved per QUBO: ground state, exact optimum with capacity.
+    ## References saved per QUBO: ground state, exact optimum with capacity.
     records, ok, checked = [], 0, 0
     for (t, G, w, cap), q in zip(problems, qubos):
         ref, N = {}, q["Q"].shape[0]
@@ -352,7 +350,6 @@ if __name__ == "__main__":
         within = sum(len(r["reference"].get("ground_users", [])) <= r["capacity"] for r in records)
         print(f"    ground state already within capacity (no prune needed): {within}/{checked}")
 
-    ## 6. Save
     params = dict(side_m=SIDE_M, ue_density=UE_DENSITY, ap_density=AP_DENSITY, carrier_hz=CARRIER, K=K, L=L, T=T, seed=SEED, capacity=CAPACITY, range_m=RANGE_M, best_aps=BEST_APS,
                   max_qubo_users=MAX_QUBO_USERS, alpha_quality=ALPHA_QUALITY, alpha_continuity=ALPHA_CONTINUITY,
                   max_se=MAX_SE, alpha_leak=ALPHA_LEAK, leakage_db=LEAKAGE_DB, far_db=FAR_DB, p_adjacent=P_ADJACENT,

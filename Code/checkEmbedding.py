@@ -109,7 +109,7 @@ def embed_and_solve(G, w, cap):
         Q_emb[(iu[1], iu[0])] = su / 2
         x = brute_ground(Q_emb)
 
-        ## The same three checks as check_one
+        ## same three checks as check_one
         in_core = np.zeros(n, dtype=bool)
         in_core[core] = True
         edge = c > 0
@@ -181,9 +181,8 @@ def check_one(rec, reduced=True, hub_policy=None):
             i, j = sorted((users.index(u), users.index(v)))
             hard[pos[(i, j)]] = True
 
-    ## Users with no coupling are always selected (w_u > 0) and need no
-    ## interaction+.
-    ## BLaDE cannot fit a register without couplings (it divides by zero), 
+    ## users with no coupling are always selected (w_u > 0) and need no interaction.
+    ## BLaDE cannot fit a register without couplings (divides by zero), 
     ## so only the coupled users are embedded. Uncoupled ones get U = 0, 
     ## as an exact embedding would give.
     off = Q - np.diag(np.diag(Q))
@@ -219,11 +218,10 @@ def check_one(rec, reduced=True, hub_policy=None):
     else:
         S_ref, e_ref = rec["reference"].get("ground_users", []), rec["reference"]["ground_energy"]
     same_ground = sorted(S_emb) == sorted(S_ref)
-    ## The embedded ground state is judged by its energy in the original QUBO.
+    ## embedded ground state judged by its energy in the original QUBO.
     ground_optimal = energy(q, x_emb) <= e_ref + 1e-9
     feasible_emb = antenna_objective(G, w, S_emb) > -np.inf
 
-    ## Final users as the oracle returns them (hard pairs dropped, hubs added back), then the prune
     final = lambda S: prune(G, w, add_back(G, w, drop_hard(G, w, S), deferred), cap)
     opt = rec["reference"]["optimum_value"]
     v_ref = antenna_objective(G, w, final(S_ref))
@@ -249,7 +247,6 @@ def check_one(rec, reduced=True, hub_policy=None):
     }
 
 
-## Status per metric, tables, heatmaps
 
 OK, CHECK, REVISE = 0, 1, 2
 STATUS_TEXT = {OK: "✓ OK", CHECK: "! check", REVISE: "✗ revise"}
@@ -267,7 +264,7 @@ def _band(good, check, higher_better=False):
     return lambda v: OK if v < good else CHECK if v < check else REVISE
 
 
-## Key, metric, ideal, good enough, format, status, higher is better, short name
+## key, metric, ideal, good enough, format, status, higher is better, short name
 RULES = [
     ("residual", "Error between Q and U  ||sU - c|| / ||c||", "0%", "< 10%  (check < 20%)",
      "{:.0%}", _band(0.10, 0.20), False, "Error"),
@@ -317,7 +314,7 @@ def assess(rows):
     for r in rows:
         r["dist_margin"] = r["dist_ratio"] / r["device_ratio"]
         r["status"] = {k: (rule(r[k]) if r.get(k) is not None else None) for k, _, _, _, _, rule, _, _ in RULES}
-        ## Revise only if the result changes; structure metrics alone can only ask for a check
+        ## Revise only if the result changes
         r["verdict"] = max(s if k in OUTCOME else min(s, CHECK) for k, s in r["status"].items() if s is not None)
     return rows
 
@@ -349,7 +346,7 @@ def summary_table(rows):
 def _table_figure(cells, colours, ink, col_labels, col_widths, title, subtitle, path, row_h=0.32):
     import matplotlib.pyplot as plt
     n = len(cells)
-    head = 1.35                                         ## inches for title and two subtitle lines
+    head = 1.35
     fig = plt.figure(figsize=(sum(col_widths) + 0.4, head + row_h * (n + 1)), facecolor=SURFACE)
     ax = fig.add_axes([0.01, 0.02, 0.98, (row_h * (n + 1)) / (head + row_h * (n + 1)) - 0.02])
     ax.axis("off")
@@ -368,8 +365,8 @@ def _table_figure(cells, colours, ink, col_labels, col_widths, title, subtitle, 
                                 fontweight="bold" if colours[i - 1][j] in STATUS_COLOR.values() else "normal")
     fig.text(0.01, 1 - 0.32 / fig.get_figheight(), title, fontsize=12, fontweight="bold", color=INK, va="top")
     fig.text(0.01, 1 - 0.68 / fig.get_figheight(), subtitle, fontsize=8.5, color=INK_2, va="top")
-    fig.set_dpi(min(100, SCREEN_PX / fig.get_figheight()))   ## on screen: fit the height (the file keeps dpi 200)
-    fig.savefig(path, dpi=200, facecolor=SURFACE)        ## left open: shown at the end if SHOW
+    fig.set_dpi(min(100, SCREEN_PX / fig.get_figheight()))
+    fig.savefig(path, dpi=200, facecolor=SURFACE)
 
 
 def plot_summary(lines, n_qubos, n_trivial, verdicts, path):
@@ -465,8 +462,8 @@ def plot_heatmaps(rows, path, max_rows=6):
     fig.suptitle("QUBO vs register, per pair of users (H: hard conflict; colours capped at the largest weight, "
                  "above which a coupling already forbids the pair)", fontsize=9, color=INK_2, x=0.01, ha="left")
     fig.tight_layout(rect=(0, 0, 1, 0.985))
-    fig.set_dpi(min(100, SCREEN_PX / fig.get_figheight()))   ## on screen: fit the height (the file keeps dpi 200)
-    fig.savefig(path, dpi=200, facecolor=SURFACE)        ## left open: shown at the end if SHOW
+    fig.set_dpi(min(100, SCREEN_PX / fig.get_figheight()))
+    fig.savefig(path, dpi=200, facecolor=SURFACE)
 
 
 if __name__ == "__main__":
@@ -474,7 +471,7 @@ if __name__ == "__main__":
     import logging
     logging.disable(logging.WARNING)
 
-    QUBOS = os.path.join("results", "qubos_S400_UE1250_AP400_C4_B10_seed2.json")       ## from buildQUBO.py (default scenario)
+    QUBOS = os.path.join("results", "qubos_S400_UE1250_AP400_C4_B10_seed2.json")       ## default scenario
     LIMIT = None                                                       ## None = all
     HUB_DEGREE, MAX_HUBS = 6, 2      ## hub split: users with more couplings are decided by branching
     REDUCED = True                   ## True: check the QUBO qubo-solver embeds (after variable fixing); False: the full QUBO
@@ -504,7 +501,7 @@ if __name__ == "__main__":
                 uncoupled += 1
             else:
                 rows.append(row)
-        except Exception as e:                       ## keep going, report at the end
+        except Exception as e:
             rows.append({"slot": rec["slot"], "antenna": rec["antenna"], "n": rec["summary"]["variables"],
                          "error": f"{type(e).__name__}: {e}"})
         if (i + 1) % 25 == 0:
@@ -549,7 +546,7 @@ if __name__ == "__main__":
                   f"{np.median(R('residual')[sel]):.3f}, same ground {g.mean():.0%}, "
                   f"mean gap after prune {gap[sel].mean():.2%}")
 
-    ## Hub split: the QUBOs with a hub, each branch embedded on its own
+    ## Hub split
     hub_rows = [] if REDUCED else [r for r in ok if r["max_degree"] > HUB_DEGREE]   ## split works on the full graph
     by_key = {(r["slot"], r["antenna"]): r for r in data["problems"]}
     split_rows, t1 = [], time.perf_counter()
@@ -576,7 +573,7 @@ if __name__ == "__main__":
               f"split and embedded {np.isclose(after, 0, atol=1e-9).mean():.0%}   "
               f"mean gap {before.mean():.2%} -> {after.mean():.2%}, max {before.max():.1%} -> {after.max():.1%}")
 
-        ## The three checks against the interaction matrix: whole hub QUBOs vs their branches
+        ## three checks against the interaction matrix
         br = [m for s in sp for m in s["branch_metrics"] if m.get("embedded")]
         def stats(items, key, how):
             v = np.array([x[key] for x in items if x.get(key) is not None], dtype=float)
@@ -623,7 +620,6 @@ if __name__ == "__main__":
     except Exception as e:
         print(f"  (plot skipped: {e})")
 
-    ## Cost of the defer itself (no embedding): exact solution without the hubs, hubs added back, prune
     if HUB_POLICY == "defer":
         cost = []
         for rec in records:
@@ -648,7 +644,7 @@ if __name__ == "__main__":
                   f"{'added back' if c['added_back'] == c['deferred'] else 'NOT added back'}, "
                   f"{c['atoms']} atoms left, loss {c['loss']:.1%}")
 
-    ## Report: status per metric and per QUBO, tables and heatmaps
+    ## status per metric and per QUBO, tables and heatmaps
     judged = assess([r for r in ok if r["edges"] >= 2 and "c" in r])   ## one coupling: fitted exactly
     lines = summary_table(judged)
     print(f"\n  Report ({len(judged)} QUBOs with >= 2 couplings, {len(ok) - len(judged)} with one coupling left out):")

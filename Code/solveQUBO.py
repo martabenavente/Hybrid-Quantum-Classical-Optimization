@@ -32,10 +32,7 @@ def brute_force(qubo, max_vars=22):
 
 def linear_correction(Qr, U, m):
     """
-    Diagonal compensating the register's coupling errors without knowing the optimum: each wrong coupling
-    (2 U_ij instead of 2 Q_ij) linearised around occupations m (x_i x_j ~ x_i m_j + x_j m_i - m_i m_j):
-    D_i = Q_ii + sum_j 2 (Q_ij - U_ij) m_j. Around a state m (0/1), the atoms' problem then matches Qr
-    for the flips of single users; m = 1/2 everywhere is the least-squares fit over all states.
+    Diagonal compensating the register's coupling errors without knowing the optimum.
     """
     E = 2 * (Qr - U)
     np.fill_diagonal(E, 0.0)
@@ -45,8 +42,6 @@ def linear_correction(Qr, U, m):
 def register_for(Qr, config=None):
     """
     qubo-solver's register for Qr: (register, U in variable order, qubit position -> variable index).
-    U comes in the QUBO's units (U_ij ~ Q_ij). BLaDE is not deterministic and depends on the diagonal,
-    so a correction is only valid on the register it was computed for.
     """
     import torch
     from qubosolver import Instance, QuantumSolvingConfig
@@ -62,8 +57,7 @@ def register_for(Qr, config=None):
 def run_on_register(D, Qr, reg, var, config=None):
     """
     The atoms on a fixed register, with the drive built from the diagonal D (proportional_diagonal):
-    qubo-solver's own compile and backend, without its embedder. Returns (X in variable order, counts, r)
-    with r the drive's detuning rescale (1 = the diagonal reached the atoms unscaled).
+    qubo-solver's own compile and backend, without its embedder.
     """
     import torch
     from qubosolver import Instance, QuantumSolvingConfig, solving
@@ -87,11 +81,8 @@ def run_on_register(D, Qr, reg, var, config=None):
 
 def solve_two_pass(qubo, min_atoms=6, **solver_kwargs):
     """
-    quantum_2pass: variable fixing (as qubo-solver's preprocessing), then the atoms on one register
-    (proportional_diagonal drive), no postprocessing. From min_atoms live variables, a second run on the
-    same register with the diagonal corrected for the register's coupling errors around the first run's
-    best shot (linear_correction). Shots of both runs are pooled. Needs a device with DMM.
     Returns (x, meta) as solve_qubo, with the best energy of each pass in meta.
+    Needs DMM.
     """
     from checkFixing import hansen_recursive, lift
     from qubosolver import QuantumSolvingConfig
@@ -100,7 +91,7 @@ def solve_two_pass(qubo, min_atoms=6, **solver_kwargs):
     fixed, _, shift, live = hansen_recursive(Q)
     n = len(live)
     Qr = Q[np.ix_(live, live)] + np.diag(shift[live])
-    if n <= 1:                                     ## nothing for the atoms: the fixing (and one sign) decides
+    if n <= 1:                                     ## nothing for the atoms: the fixing decides
         x_live = (np.diag(Qr) < 0).astype(float)
         return lift(x_live, live, fixed, N), {"time_s": time.perf_counter() - t0, "atoms": 0}
     config = QuantumSolvingConfig(**solver_kwargs)
@@ -133,9 +124,7 @@ def solve_two_pass(qubo, min_atoms=6, **solver_kwargs):
 
 def solve_qubo(qubo, method="tabu_search", **solver_kwargs):
     """
-    Lowest-energy state found by 'method' (brute force, tabu search,
-    simulated annealing, quantum + pre/postprocessing, quantum_pre (preprocessing
-    only, so the state comes from the atoms), quantum_raw, or quantum_2pass (solve_two_pass)).
+    Lowest-energy state found by 'method'.
     Returns (x, meta): x the 0/1 vector, meta with time_s and, for the quantum
     methods, atoms (0 if qubo-solver solved it without the emulator: trivial or
     fully fixed by preprocessing), shots, distinct bitstrings, p_best (share of
@@ -191,16 +180,14 @@ _POOL = None
 
 def solve_qubo_timeout(qubo, method, timeout_s, **solver_kwargs):
     """
-    solve_qubo in a worker process, killed after timeout_s (raises TimeoutError).
-    The worker is kept between calls, so torch and qubo-solver load only once.
+    solve_qubo in a worker process.
     """
     import multiprocessing
     global _POOL
     if _POOL is None:
         _POOL = multiprocessing.Pool(1)
     job = _POOL.apply_async(solve_qubo, (qubo, method), solver_kwargs)
-    ## Short waits against the wall clock: one long job.get(timeout_s) overran by more than
-    ## 6 minutes on a 1 h limit (17.11), possibly because its timer does not run while the PC sleeps.
+    ## Short waits against the wall clock.
     deadline = time.time() + timeout_s
     while not job.ready():
         if time.time() > deadline:
@@ -213,7 +200,7 @@ def solve_qubo_timeout(qubo, method, timeout_s, **solver_kwargs):
 
 def reduced_hubs(G, weights, max_degree=6, penalty_factor=1.5, user_cost=0.0):
     """Users with more than max_degree couplings after the variable fixing, and the users left.
-    user_cost: per-user cost on the diagonal before the fixing (as the QUBO that will be solved)."""
+    user_cost: per-user cost on the diagonal before the fixing."""
     from checkFixing import hansen_recursive
     q = build_antenna_qubo(G, weights, None, penalty_factor)
     if user_cost:
@@ -267,8 +254,8 @@ def truncate_hubs(G, weights, max_degree=6, penalty_factor=1.5):
 
 
 def with_user_penalty(qubo, lam):
-    """The QUBO with a cost lam per selected user (lam added to the users' diagonal): capacity as a
-    Lagrange multiplier. Only the diagonal changes, so no couplings (and no atom geometry) are added."""
+    """The QUBO with a cost lam per selected user: capacity as a Lagrange multiplier.
+    Only the diagonal changes, so no couplings are added."""
     shift = np.zeros(qubo["Q"].shape[0])
     shift[:qubo["n_users"]] = lam
     return {**qubo, "Q": qubo["Q"] + np.diag(shift)}
@@ -276,8 +263,7 @@ def with_user_penalty(qubo, lam):
 
 def weight_multiplier(qubo, capacity):
     """
-    Per-user cost without solving anything: the (capacity+1)-th largest user weight, so roughly only the
-    'capacity' heaviest users keep a positive net weight. 0 if the antenna has at most 'capacity' users.
+    Per-user cost without solving anything..
     """
     w = np.sort(-np.diag(qubo["Q"])[:qubo["n_users"]])[::-1]
     return float(w[capacity]) if len(w) > capacity else 0.0
@@ -285,9 +271,8 @@ def weight_multiplier(qubo, capacity):
 
 def exact_multiplier(qubo, capacity, max_live=16, iters=20):
     """
-    Measurement only (it solves the problem classically): the smallest per-user cost whose QUBO optimum
-    has at most 'capacity' users, by bisection with exact solves. Returns (lam, x_above, x_at): the optima
-    just below lam (more than capacity users, to be pruned) and at lam. None if a solve has > max_live.
+    Measurement only: it solves the problem classically by bisection with exact solves.
+    Returns (lam, x_above, x_at): the optima just below lam (more than capacity users, to be pruned) and at lam.
     """
     from checkFixing import ground_x, hansen_recursive, lift
     N, n = qubo["Q"].shape[0], qubo["n_users"]
@@ -319,7 +304,7 @@ def exact_multiplier(qubo, capacity, max_live=16, iters=20):
 
 
 def prune_to_capacity(G, weights, S, capacity):
-    """assign_users_to_antennas' 'objective' prune: drop the user whose removal leaves the best value."""
+    """Drop the user whose removal leaves the best value."""
     S = list(S)
     while len(S) > capacity:
         S.remove(max(S, key=lambda k: (antenna_objective(G, weights, [x for x in S if x != k]), k)))
@@ -333,34 +318,18 @@ def make_qubo_oracle(method="tabu_search", capacity_in_qubo=False, penalty_facto
     """
     Oracle with the signature of greedy_oracle: oracle(G, weights, capacity) -> users.
 
-    Builds the antenna QUBO, solves it with 'method' and decodes it. If the
-    solution breaks a hard edge, the user of the pair with the lowest weight is dropped.
-    capacity_in_qubo=False: capacity is left to the prune step of  assign_users_to_antennas,
-    which works better for every solver.
-    hub_policy: None, "defer" or "truncate" for users with more than max_degree
-    couplings after the variable fixing.
-    Quantum methods only:
-      timeout_s: solve in a worker process, killed after timeout_s; the call falls back to 'reference'
-      max_atoms: QUBOs with more live variables after the fixing go to 'reference' without the emulator
-      reference: classical method (e.g. "tabu_search") also solved on every QUBO that reaches the atoms:
-                 e_ref, gap (sampled best - e_ref), p_ref (share of shots at or below e_ref)
-      slow_s:    problems slower than slow_s (or timed out) are kept in oracle.slow as problem records
-      verbose:   print each QUBO that reaches the atoms before solving it
-      prune_shots: prune every distinct shot to capacity and return the best pruned set (instead of
-                 pruning only the lowest-energy shot); prune_gain in meta = value gained by it
-    capacity_penalty: None, or "weight": a cost per selected user (weight_multiplier, no solving) added
-    to the diagonal so the optimum keeps close to 'capacity' users; lambda in meta.
-      penalty_fraction: lambda = penalty_fraction * weight_multiplier of the antenna's full QUBO
-                        (calibration: the exact multiplier is ~0.7x, 0.5 keeps the loss < 1%)
-      cost_aware_defer: hubs found on the QUBO with the cost (else on the QUBO without it)
+    Builds the antenna QUBO, solves it with 'method' and decodes it.
 
-    oracle.calls collects, per call: users, variables, feasible as returned, hubs, time, meta.
+    capacity_in_qubo=False: capacity is left to the prune step.
+    hub_policy: None, "defer" or "truncate".
+
+    Quantum methods only: timeout_s, max_atoms, reference, slow_s, verbose, prune_shots,
+                            capacity_penalty, penalty_fraction, cost_aware_defer.
     """
     quantum = method.startswith("quantum")
 
     def solve(qubo):
-        """(x, meta, shots) of 'method', with the atom cap, time limit and reference of the quantum methods.
-        shots: the distinct sampled bitstrings (quantum methods on the atoms), else None."""
+        """(x, meta, shots) of 'method', with the atom cap, time limit and reference of the quantum methods."""
         if not quantum:
             return (*solve_qubo(qubo, method, **solver_kwargs), None)
         from checkFixing import hansen_recursive
