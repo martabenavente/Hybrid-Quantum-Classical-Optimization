@@ -4,10 +4,10 @@ import functionsSetup as fs
 from generate_scenario import compute_interference
 
 
-L_REALISTIC = fs.L_DEFAULT          ## APs in the area at fs.AP_DENSITY
-K_REALISTIC = fs.K_DEFAULT          ## UEs in the area at fs.UE_DENSITY
+L_REALISTIC = fs.L_DEFAULT          ## APs in the area
+K_REALISTIC = fs.K_DEFAULT          ## UEs in the area
 CARRIER_HZ = fs.B                   ## 20 MHz per antenna
-CAPACITY_REALISTIC = 4              ## users (channels) per antenna
+CAPACITY_REALISTIC = 4              ## channels per antenna
 CHANNEL_HZ = CARRIER_HZ / CAPACITY_REALISTIC
 
 ## Uplink fractional power control (Bjornson & Sanguinetti, cell-free):
@@ -16,14 +16,14 @@ CHANNEL_HZ = CARRIER_HZ / CAPACITY_REALISTIC
 ## what k sends if a serves it. beta_ref = min_i max_l beta_il: the weakest user, on its best antenna,
 ## is at p_max. Links weaker than beta_ref are capped at p_max.
 P_MAX_MW = 100.0                    ## 20 dBm
-FPC_V = -0.5                        ## 0: everyone at p_max, -1: full inversion (~max-min fair)
+FPC_V = -0.5                        ## 0: everyone at p_max, -1: full inversion
 
 ## Dynamics: 20-50% of the users change per timeslot, which is a timeslot of 3-9 s
 ## (linear in the fraction drawn). Users that move do it at their speed for the whole slot.
 CHANGE_RANGE = (0.2, 0.5)
 SLOT_RANGE_S = (3.0, 9.0)
-PEDESTRIAN_MPS = 1.3                ## measured urban walking speed (4.7 km/h): 3.9-11.7 m per slot
-VEHICLE_MPS = 8.3                   ## 30 km/h, dense-urban traffic: 25-75 m per slot
+PEDESTRIAN_MPS = 1.3                ## 3.9-11.7 m per slot
+VEHICLE_MPS = 8.3                   ## 25-75 m per slot
 VEHICLE_SHARE = 0.2                 ## share of the users in a vehicle
 
 
@@ -34,9 +34,8 @@ class DynamicScenario:
                  change_range=CHANGE_RANGE, churn_share=0.5, slot_range_s=SLOT_RANGE_S,
                  vehicle_share=VEHICLE_SHARE, speeds_mps=(PEDESTRIAN_MPS, VEHICLE_MPS),
                  interference_scope="all", channel_Hz=CHANNEL_HZ, fast_shadow=False):
-        ## channel_Hz: bandwidth of one user's channel (5 MHz).
-        ## fast_shadow: see fs.generateSetup (needed for large K).
-        ## functionsSetup computes the noise over its full B; a user transmitting
+        ## channel_Hz: bandwidth of one user's channel (~5 MHz).
+        ## functionsSetup computes the noise over its full B. A user transmitting
         ## p in a narrower channel sees B / channel_Hz times less noise.
         (self.gain, _, self.active, _, self.pilot,
          ap_pos, ue_pos, self.shadow) = fs.generateSetup(
@@ -55,7 +54,7 @@ class DynamicScenario:
         self.interference_scope = interference_scope
         self.channel_Hz = float(fs.B if channel_Hz is None else channel_Hz)
         self.rng = np.random.default_rng(None if semilla is False else semilla + 1)
-        self.vehicle = self.rng.random(K) < vehicle_share        ## per seat, redrawn on arrival
+        self.vehicle = self.rng.random(K) < vehicle_share
         self.slot_s = 0.0
 
         self.uids = np.arange(K)
@@ -63,7 +62,6 @@ class DynamicScenario:
         self.t = 0
         self.arrived, self.moved = [], []
 
-    ## Per UE updates.
 
     def _update_gains(self, k):
         """Gain column and active cluster of seat k from its position and shadowing."""
@@ -71,8 +69,8 @@ class DynamicScenario:
         self.gain[:, k] = fs.constantTerm - fs.alpha * np.log10(d) + self.shadow[k] - fs.noiseVariancedBm
         self.active[k] = np.argsort(d)[:self.numActiveAPs]
 
-    ## Included although not relevant for this project (we asume there's enough channel
-    ## for pilot contamination to be out of the map)
+    ## not relevant for this project (we asume there's enough channels for pilot
+    ## contamination to be out of the map)
     def _assign_pilot(self, k):
         """Same rule as functionsSetup: pilot with least received power at k's master AP."""
         master = np.argmax(self.gain[:, k])

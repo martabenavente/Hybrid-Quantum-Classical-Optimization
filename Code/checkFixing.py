@@ -50,6 +50,19 @@ def ground_state(Q):
     return X[int(np.argmin(np.einsum("si,ij,sj->s", X, Q, X)))]
 
 
+def ground_x(Qr):
+    """Brute force ground state of a small QUBO (no offset), in chunks of 2^16 states (no 2^n x n array)."""
+    n = Qr.shape[0]
+    best, best_x = np.inf, np.zeros(n)
+    for start in range(0, 2 ** n, 2 ** 16):
+        X = ((np.arange(start, min(start + 2 ** 16, 2 ** n))[:, None] >> np.arange(n)[None, :]) & 1).astype(float)
+        E = np.einsum("si,ij,sj->s", X, Qr, X)
+        i = int(np.argmin(E))
+        if E[i] < best:
+            best, best_x = E[i], X[i]
+    return best_x
+
+
 def lift(x_live, live, fixed, N):
     x = np.zeros(N)
     for i, val in fixed.items():
@@ -134,7 +147,7 @@ if __name__ == "__main__":
             n_fixed, size = library_fixed(Q)
             row["matches_library"] = (n_fixed == len(fixed) and size == len(live))
         if EMULATE and affected:
-            ## Ground found among the samples, and share of shots on it, lifted to the original QUBO
+            ## ground found among the samples, and share of shots on it, lifted to the original QUBO
             Qr = Q[np.ix_(live, live)]
             x_ok = lift(ground_state(Qr + np.diag(shift[live])), live, fixed, N)
             e_ground = x_ok @ Q @ x_ok
@@ -149,7 +162,7 @@ if __name__ == "__main__":
                   f"with shift {row['emu_shift_found']}, without {row['emu_no_shift_found']}", flush=True)
         rows.append(row)
 
-    ## Print summary
+    ## summary
     n = len(rows)
     tot = lambda k: sum(r[k] for r in rows)
     has = lambda k: sum(r[k] > 0 for r in rows)
