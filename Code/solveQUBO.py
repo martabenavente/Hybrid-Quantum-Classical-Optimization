@@ -54,10 +54,11 @@ def register_for(Qr, config=None):
     return reg, U, var
 
 
-def run_on_register(D, Qr, reg, var, config=None):
+def run_on_register(D, Qr, reg, var, config=None, dmm=True):
     """
     The atoms on a fixed register, with the drive built from the diagonal D (proportional_diagonal):
     qubo-solver's own compile and backend, without its embedder.
+    dmm=False: one global final detuning (the mean of the diagonal), as on a device without DMM.
     """
     import torch
     from qubosolver import Instance, QuantumSolvingConfig, solving
@@ -67,7 +68,7 @@ def run_on_register(D, Qr, reg, var, config=None):
     M = Qr.copy()
     np.fill_diagonal(M, D)
     inst = Instance(matrix=torch.tensor(M, dtype=torch.float32))
-    drive = proportional_diagonal.build_drive(inst, reg, device=config.device, dmm=True, kappa=1.0)
+    drive = proportional_diagonal.build_drive(inst, reg, device=config.device, dmm=dmm, kappa=1.0)
     program = solving.analog_quantum_sampling.compile(reg, drive, config.device, default_sequence_duration=6000)
     counter = config.backend.run(program).results().final_bitstrings
     X = np.zeros((len(counter), len(var)))
@@ -125,10 +126,6 @@ def solve_two_pass(qubo, min_atoms=6, **solver_kwargs):
 def solve_qubo(qubo, method="tabu_search", **solver_kwargs):
     """
     Lowest-energy state found by 'method'.
-    Returns (x, meta): x the 0/1 vector, meta with time_s and, for the quantum
-    methods, atoms (0 if qubo-solver solved it without the emulator: trivial or
-    fully fixed by preprocessing), shots, distinct bitstrings, p_best (share of
-    shots on the returned state), energies and counts of the distinct bitstrings.
     """
     N = qubo["Q"].shape[0]
     t0 = time.perf_counter()
@@ -316,13 +313,10 @@ def make_qubo_oracle(method="tabu_search", capacity_in_qubo=False, penalty_facto
                      prune_shots=False, capacity_penalty=None, penalty_fraction=1.0, cost_aware_defer=False,
                      **solver_kwargs):
     """
-    Oracle with the signature of greedy_oracle: oracle(G, weights, capacity) -> users.
-
+    Oracle with the signature of greedy_oracle: oracle(G, weights, capacity)->users.
     Builds the antenna QUBO, solves it with 'method' and decodes it.
-
-    capacity_in_qubo=False: capacity is left to the prune step.
+    capacity_in_qubo=False: left to the prune step.
     hub_policy: None, "defer" or "truncate".
-
     Quantum methods only: timeout_s, max_atoms, reference, slow_s, verbose, prune_shots,
                             capacity_penalty, penalty_fraction, cost_aware_defer.
     """
@@ -370,7 +364,7 @@ def make_qubo_oracle(method="tabu_search", capacity_in_qubo=False, penalty_facto
             G_q = truncate_hubs(G, weights, max_degree, penalty_factor)
 
         def finish(S):
-            """Hard pairs dropped (lighter user first), deferred hubs added back."""
+            """Hard pairs dropped, deferred hubs added back."""
             S = list(S)
             for u, v in itertools.combinations(sorted(S, key=lambda k: -weights[k]), 2):
                 if u in S and v in S and G.has_edge(u, v) and G.edges[u, v]["hard"]:
@@ -392,7 +386,7 @@ def make_qubo_oracle(method="tabu_search", capacity_in_qubo=False, penalty_facto
             feasible = antenna_objective(G, weights, S) > -np.inf
         S = finish(S)
         if prune_shots and shots:
-            ## every distinct shot pruned to capacity; the best pruned set wins (ties: the lower-energy shot)
+            ## Every distinct shot pruned to capacity. The best pruned set wins.
             base = antenna_objective(G, weights, prune_to_capacity(G, weights, S, capacity))
             best, best_S = base, None
             for b in sorted(shots, key=lambda b: energy(qubo, np.array(b, dtype=float))):

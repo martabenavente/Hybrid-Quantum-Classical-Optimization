@@ -16,8 +16,7 @@ from solveQUBO import linear_correction, register_for, run_on_register, solve_qu
 
 def exact_energy(qubo, max_live=22):
     """
-    Exact optimum energy of the full QUBO: brute force over the live variables after
-    the fixing (the fixing keeps the optimum), lifted back. None if too many live.
+    Exact optimum energy of the full QUBO: brute force.
     """
     Q = qubo["Q"]
     fixed, _, shift, live = hansen_recursive(Q)
@@ -45,12 +44,8 @@ def exact_x(qubo):
 
 def layout_check(qubo, judge=None, config=None):
     """
-    The problem the atoms encode, as in checkEmbedding.check_one: the reduced QUBO's diagonal plus
-    the register couplings s U (s fitted to the QUBO couplings; it comes out at 2, i.e. U_ij ~ Q_ij,
-    so the fit is the scale the drive actually uses). Returns its ground state's energy in the QUBO
-    'judge' (default: qubo itself) and the coupling metrics, or None if fewer than 2 coupled variables.
-    config: QuantumSolvingConfig for the embedder (default: qubo-solver's, BLaDE). BLaDE is not
-    deterministic: each call gives a different register.
+    The problem the atoms encode, as in checkEmbedding.check_one.
+    Returns its ground state's energy in the QUBO.
     """
     from checkEmbedding import coupling_metrics, embed_register, fit_scale
     Q, N = qubo["Q"], qubo["Q"].shape[0]
@@ -60,7 +55,7 @@ def layout_check(qubo, judge=None, config=None):
     iu = np.triu_indices(n, 1)
     c = 2 * Qr[iu]                                   ## coefficient of x_i x_j
     off = Qr - np.diag(np.diag(Qr))
-    core = [i for i in range(n) if off[i].any()]     ## BLaDE needs couplings; uncoupled atoms get U = 0
+    core = [i for i in range(n) if off[i].any()]     ## BLaDE needs couplings (uncoupled atoms get U=0)
     if len(core) < 2:
         return None
     t0 = time.perf_counter()
@@ -98,11 +93,11 @@ def dmm_correction(Qr, U, margin):
     coup = 2 * np.einsum("si,ij,sj->s", X, UU, X)          ## sum_{i<j} 2 U_ij x_i x_j
     c_star = 2 * x_star @ UU @ x_star
     other = np.any(X != x_star, axis=1)
-    ## D.(x - x*) >= margin - (coup(x) - coup(x*))  ->  -(x - x*).D <= coup(x) - coup(x*) - margin
+    ## D.(x-x*) >= margin - (coup(x)-coup(x*)) -> -(x-x*).D <= coup(x)-coup(x*) - margin
     A_D = -(X[other] - x_star)
     b = coup[other] - c_star - margin
     d0 = np.diag(Qr)
-    ## variables [D (n), t (n)], minimise sum t with t >= |D - d0|
+    ## variables [D(n), t(n)], minimise sum t with t >= |D-d0|
     A = np.vstack([np.hstack([A_D, np.zeros((len(b), n))]),
                    np.hstack([np.eye(n), -np.eye(n)]),
                    np.hstack([-np.eye(n), -np.eye(n)])])
@@ -115,7 +110,7 @@ def dmm_correction(Qr, U, margin):
 def collect(P, seeds, stats=None):
     """
     (seed, slot, live, qubo) of every antenna QUBO of the greedy pipeline that keeps atoms.
-    stats (dict, optional) gets: calls (all antenna QUBOs), users and unserved (summed over slots).
+    stats (dict, optional) gets: calls, users and unserved (summed over slots).
     """
     area = (P["side_m"] / 1000) ** 2
     K, L = int(round(P["ue_density"] * area)), int(round(P["ap_density"] * area))
@@ -151,7 +146,7 @@ def collect(P, seeds, stats=None):
 
 
 def defer_problem(q):
-    """The hubs of q deferred as in the pipeline: (q_d, deferred users, atoms after the fixing of q_d)."""
+    """The hubs of q deferred as in the pipeline."""
     from solveQUBO import defer_hubs
     G, w = q["graph"]
     G_q, deferred = defer_hubs(G, w)
@@ -161,8 +156,7 @@ def defer_problem(q):
 
 def quantum_with_defer(q, q_d, deferred, drive, method="quantum_pre", timeout_s=600.0):
     """
-    The atoms on the deferred QUBO q_d, hubs added back. found_own / ratio_own: against q_d's optimum
-    (the atoms' own job); found_full / ratio_full: against the full QUBO's optimum (if <= 22 live).
+    The atoms on the deferred QUBO q_d, hubs added back.
     """
     from buildQUBO import decode
     from solveQUBO import add_back
@@ -194,13 +188,13 @@ def quantum_with_defer(q, q_d, deferred, drive, method="quantum_pre", timeout_s=
 
 if __name__ == "__main__":
 
-    ## TS 22.261 dense urban, as in runPipeline.py
+    ## TS 22.261 dense urban
     P = {"side_m": 400.0, "ue_density": 2500, "ap_density": 400, "capacity": 8, "carrier_hz": 100e6,
          "best_aps": 10, "range_m": 300.0, "max_qubo_users": 25, "T": 3}
     SEEDS = [2, 3, 4, 5]
     BANDS = [(2, 3), (4, 5), (6, 7), (8, 9), (10, 11), (12, 13), (14, 15), (16, 17), (18, 20)]
     PER_BAND = 4
-    METHOD = "quantum_pre"          ## preprocessing only: the state comes from the atoms
+    METHOD = "quantum_pre"          ## preprocessing only
     TIMEOUT_S = 600.0
     OUT = os.path.join("results", "atom_size_test_UE2500_AP400_C8_B10.json")
 
@@ -218,10 +212,10 @@ if __name__ == "__main__":
         idx = [i for i, p in enumerate(problems) if lo <= p[2] <= hi]
         chosen += [problems[i] for i in sorted(rng.choice(idx, min(PER_BAND, len(idx)), replace=False))]
 
-    ## Scenario chosen on 18.11 (scenario test): 1250 UEs/km2, 400 APs/km2, C = 4 on 100 MHz, 10 candidates
+    ## 1250 UEs/km2, 400 APs/km2, C = 4 on 100 MHz, 10 candidates
     P_C4 = {**P, "ue_density": 1250, "ap_density": 400, "capacity": 4, "best_aps": 10}
 
-    MODE = "dmm2"       ## "sizes": quantum_pre per size band / "pulses": drive shaping options on the failing sizes
+    MODE = "dmm2"     ## "sizes": quantum_pre per size band / "pulses": drive shaping options on the failing sizes
                       ## "layout": does the atom register encode a problem with the same optimum?
                       ## "sparse": weak couplings dropped before the atoms, everything judged on the full QUBO
                       ## "defer": hubs deferred as in the pipeline (defer_hubs, atoms, add_back), judged on the full QUBO
@@ -336,7 +330,7 @@ if __name__ == "__main__":
             reg, U, var = register_for(Qr)
             D_fix, x_star = dmm_correction(Qr, U, gap)
             e_own = float(energy(q_d, lift(x_star, live, fixed, N)))
-            ## the atoms' problem with the original diagonal: is its optimum ours?
+            ## the atoms problem with the original diagonal: is it our optimum?
             Q_emb = np.diag(np.diag(Qr)) + np.triu(U, 1) + np.triu(U, 1).T
             layout_ok = bool(np.all(ground_x(Q_emb) == x_star))
             r = {"pool_index": i, "atoms": n, "gap": gap, "layout_optimal": layout_ok,
@@ -407,7 +401,7 @@ if __name__ == "__main__":
             for name, emb in EMBEDDERS.items():
                 try:
                     chk = layout_check(q_d, config=QuantumSolvingConfig(embedding=emb))
-                except Exception as err:     ## e.g. a lattice too small for the problem
+                except Exception as err:
                     rows.append({"embedder": name, "pool_index": i, "atoms": n, "error": repr(err)[:200]})
                     continue
                 if chk is None:
@@ -434,10 +428,9 @@ if __name__ == "__main__":
     if MODE == "scenarios":
         from qubosolver.solver import DriveShapingConfig
         DRIVE = DriveShapingConfig(algorithm="proportional_diagonal")
-        UE, AP = 1250, 400                    ## users and antennas per km2: load 0.78 at C=4, 0.52 at C=6
+        UE, AP = 1250, 400                    ## per km2
         CAPACITIES, CANDIDATES = [4, 6], [3, 5, 10]
         SEEDS_S, SAMPLE = list(range(2, 12)), 30
-        ## Own optimum found per run, by atoms sent (threshold test, C=8, 2500 UEs/km2); 1-5 atoms: all found
         RELIABLE = {6: 0.93, 7: 0.87, 8: 0.77, 9: 0.60, 10: 0.63, 11: 0.47, 12: 0.27}
         OUT_C = os.path.join("results", f"scenario_test_UE{UE}_AP{AP}.json")
         out = []
@@ -535,7 +528,7 @@ if __name__ == "__main__":
             seed, slot, live, live_d, q, q_d, deferred = pool[i]
             G, w = q["graph"]
             e_own = exact_energy(q_d)                   ## the problem the atoms get
-            e_full = exact_energy(q)                    ## None above 22 live variables
+            e_full = exact_energy(q)                    ## None above 22
             pos = {u: k for k, u in enumerate(q["users"])}
             for rep in range(REPEATS):
                 if (i, rep) in done:
@@ -551,7 +544,7 @@ if __name__ == "__main__":
                               "found_own": bool(E.min() <= e_own + 1e-6),
                               "p_own": float(c[E <= e_own + 1e-6].sum() / c.sum()) if len(c) else 0.0,
                               "ratio_own": float(E.min() / e_own)})
-                    if e_full is not None:              ## hubs added back, judged on the full QUBO
+                    if e_full is not None:
                         def full_energy(x):
                             xf = np.zeros(q["Q"].shape[0])
                             xf[[pos[u] for u in add_back(G, w, decode(q_d, x), deferred)]] = 1.0
@@ -621,7 +614,7 @@ if __name__ == "__main__":
             r = {"index": i, "seed": int(seed), "slot": slot, "live": live, "deferred": len(deferred),
                  "live_deferred": live_d, "e_opt": e_opt, "defer_opt_ratio": e_defer / e_opt}
             chk = layout_check(q_d) if live_d >= 2 else None
-            if chk is not None:            ## layout of the deferred problem, against its own optimum
+            if chk is not None:            ## layout of the deferred problem against its own optimum
                 r.update({"layout_ratio": chk["e_emb"] / exact_energy(q_d), "residual": chk["residual"]})
             t1 = time.perf_counter()
             if live_d:
@@ -636,7 +629,7 @@ if __name__ == "__main__":
                               "ratio_mean": float((E * c).sum() / c.sum() / e_opt) if len(c) else None})
                 except TimeoutError:
                     r.update({"timed_out": True, "time_s": time.perf_counter() - t1})
-            else:                          ## after defer, the fixing solves the rest alone
+            else:
                 r.update({"atoms": 0, "time_s": 0.0, "found": r["defer_opt_ratio"] >= 1 - 1e-9,
                           "p_opt": 1.0 if r["defer_opt_ratio"] >= 1 - 1e-9 else 0.0,
                           "ratio_best": r["defer_opt_ratio"], "ratio_mean": r["defer_opt_ratio"]})
@@ -668,8 +661,8 @@ if __name__ == "__main__":
 
     if MODE == "sparse":
         from qubosolver.solver import DriveShapingConfig
-        TAUS = [0.0, 0.05, 0.1, 0.2]   ## dropped: couplings below tau x largest weight (0, 23, 51, 76% of them)
-        DRIVE = DriveShapingConfig(algorithm="proportional_diagonal")   ## best and fastest in the pulse test
+        TAUS = [0.0, 0.05, 0.1, 0.2]   ## dropped: couplings below tau x largest weight
+        DRIVE = DriveShapingConfig(algorithm="proportional_diagonal")
         OUT_S = os.path.join("results", "sparse_test_UE2500_AP400_C8_B10.json")
         rows = []
         if os.path.exists(OUT_S):
@@ -695,7 +688,7 @@ if __name__ == "__main__":
                     try:
                         _, meta = solve_qubo_timeout(qs, METHOD, TIMEOUT_S, drive_shaping=DRIVE)
                         X, c = np.array(meta["bitstrings"], dtype=float), np.array(meta["counts"])
-                        E = energy(q, X)                       ## the shots judged on the full QUBO
+                        E = energy(q, X)
                         r.update({"atoms": meta["atoms"], "time_s": time.perf_counter() - t1,
                                   "found": bool(E.min() <= e_opt + 1e-6),
                                   "p_opt": float(c[E <= e_opt + 1e-6].sum() / c.sum()) if len(c) else 0.0,
@@ -703,7 +696,7 @@ if __name__ == "__main__":
                                   "ratio_mean": float((E * c).sum() / c.sum() / e_opt) if len(c) else None})
                     except TimeoutError:
                         r.update({"timed_out": True, "time_s": time.perf_counter() - t1})
-                else:                                          ## the fixing solves the sparse problem alone
+                else:
                     r.update({"atoms": 0, "time_s": 0.0, "found": r["sparse_opt_ratio"] >= 1 - 1e-9,
                               "p_opt": 1.0 if r["sparse_opt_ratio"] >= 1 - 1e-9 else 0.0,
                               "ratio_best": r["sparse_opt_ratio"], "ratio_mean": r["sparse_opt_ratio"]})
@@ -776,7 +769,7 @@ if __name__ == "__main__":
 
     if MODE == "pulses":
         from qubosolver.solver import DriveShapingConfig
-        PULSES = {   ## name: drive shaping config (local_energy_scale with kappa 0.1 is qubo-solver's default)
+        PULSES = {   ## name: drive shaping config (local_energy_scale with kappa 0.1 =default)
             "default": DriveShapingConfig(),
             "kappa_0.2": DriveShapingConfig(local_energy_scale_kappa=0.2),
             "kappa_0.4": DriveShapingConfig(local_energy_scale_kappa=0.4),
@@ -811,7 +804,7 @@ if __name__ == "__main__":
                               "ratio_mean": float((E * c).sum() / c.sum() / e_opt) if len(c) else None})
                 except TimeoutError:
                     r.update({"timed_out": True, "time_s": time.perf_counter() - t1})
-                except Exception as err:          ## e.g. a drive that does not compile on the device
+                except Exception as err:
                     r.update({"error": repr(err)[:300], "time_s": time.perf_counter() - t1})
                 rows.append(r)
                 print(f"  {name:12s} live {live:2d} (#{i})  "
@@ -840,7 +833,7 @@ if __name__ == "__main__":
         os.makedirs("results", exist_ok=True)
         with open(OUT + ".tmp", "w", encoding="utf-8") as f:
             json.dump({"params": {**P, "seeds": SEEDS, "method": METHOD, "timeout_s": TIMEOUT_S}, "results": results}, f)
-        for attempt in range(10):   ## the file can be locked for a moment (editor, sync, antivirus)
+        for attempt in range(10):
             try:
                 os.replace(OUT + ".tmp", OUT)
                 return
@@ -852,7 +845,7 @@ if __name__ == "__main__":
         with open(OUT, encoding="utf-8") as f:
             done = {r["index"]: r for r in json.load(f)["results"] if "index" in r}
     results = []
-    for index, (seed, slot, live, q) in enumerate(chosen):   ## index: position in the (seeded) selection
+    for index, (seed, slot, live, q) in enumerate(chosen):   ## index: position in the seed selection
         if index in done:
             results.append(done[index])
             continue
@@ -869,7 +862,7 @@ if __name__ == "__main__":
                       "distinct": meta["distinct"], "e_best": float(E.min()),
                       "found": bool(E.min() <= ref + 1e-6),
                       "p_opt": float(c[E <= ref + 1e-6].sum() / c.sum()),
-                      "ratio_best": float(E.min() / ref),                 ## 1 = optimum (energies are negative)
+                      "ratio_best": float(E.min() / ref),                 ## 1=optimum
                       "ratio_mean": float((E * c).sum() / c.sum() / ref)})  ## average shot
         except TimeoutError:
             r.update({"timed_out": True, "time_s": time.perf_counter() - t1})

@@ -5,28 +5,6 @@ import numpy as np
 from buildConflictGraph import LEAKAGE_DB_REALISTIC, FAR_DB_REALISTIC
 
 
-# ----------------------------------------------------------------------------------
-# AssignUsersToAntennas: mapping {t: {uid: antenna}}, one antenna per user
-#
-# Requirements (checked against the snapshot of each timeslot):
-#   - Every mapped uid is present in the timeslot
-#   - Every user is within range(a) of its antenna and compatible with it
-#   - No antenna serves more than capacity(a) users
-#   - No two users of the same antenna are joined by a constraint edge
-# Coverage is a metric, not a requirement: users out of every free antenna wait.
-#
-# Rate of a served user: min(log2(1 + SINR), max_se). No interference between
-# antennas (frequencies are assumed not to be reused enough to interfere). Within
-# an antenna, every other user leaks into a user's channel: with probability
-# p_adjacent it is on an adjacent channel (leakage_db below its received power,
-# 27 dB), otherwise further away (far_db, 33 dB floor); the expected
-# leakage is used. p_adjacent = 2 / capacity for random channels (None: that);
-# 1 = all adjacent (worst case). leakage_db None: no leakage.
-# max_se is the top of the modulation and coding table: 5.55 bits/s/Hz = uplink
-# 64QAM (LTE/NR CQI 15); 7.41 for 256QAM; None for plain Shannon.
-# ----------------------------------------------------------------------------------
-
-
 MAX_SE_REALISTIC = 5.55
 
 
@@ -39,7 +17,7 @@ def evaluate_assignment(result, max_se=MAX_SE_REALISTIC, leakage_db=LEAKAGE_DB_R
     constraints, compatible = result["constraints"], result["compatible"]
     violations = []
     coverage_per_slot, se_per_slot, uid_rates, dist_served = {}, {}, {}, []
-    tx_dbm = []                             ## per served user: uplink transmit power
+    tx_dbm = []                             ## per served user: uplink
     soft_penalty, soft_pairs = {}, {}       ## per slot: sum of w_c * strength, pairs with a soft cost
     leak_loss = []                          ## per served user: capped SE lost to leakage
     p_adj = (min(1.0, 2.0 / float(np.mean(capacity))) if p_adjacent is None else p_adjacent)
@@ -74,7 +52,7 @@ def evaluate_assignment(result, max_se=MAX_SE_REALISTIC, leakage_db=LEAKAGE_DB_R
                         soft_penalty[t] = soft_penalty.get(t, 0.0) + w_c * st
                         soft_pairs[t] = soft_pairs.get(t, 0) + 1
 
-        ## Rates: served users log2(1 + SINR), leakage from the other users of their antenna; unserved 0
+        ## Rates: served users log2(1 + SINR), leakage from the other users of their antenna.
         g = 0.0 if leakage_db is None else p_adj * 10 ** (-leakage_db / 10) + (1 - p_adj) * 10 ** (-far_db / 10)
         cap = (lambda x: x) if max_se is None else (lambda x: min(x, max_se))
         rates = {}

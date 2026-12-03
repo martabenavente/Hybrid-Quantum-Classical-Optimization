@@ -99,7 +99,7 @@ def emulate(Qr):
 if __name__ == "__main__":
 
     from dynamic_scenario import K_REALISTIC, CAPACITY_REALISTIC
-    QUBOS = os.path.join("results", f"qubos_K{K_REALISTIC}_C{CAPACITY_REALISTIC}_seed2.json")       ## from buildQUBO.py
+    QUBOS = os.path.join("results", f"qubos_K{K_REALISTIC}_C{CAPACITY_REALISTIC}_seed2.json")
     MAX_BRUTE = 22                   ## only for reduced QUBOs up to this size
     CROSS_CHECK = True               ## compare with qubo-solver's own fixing
     EMULATE = True                   ## QUBOs with shifted atoms on the emulator, with and without the shift
@@ -147,7 +147,7 @@ if __name__ == "__main__":
             n_fixed, size = library_fixed(Q)
             row["matches_library"] = (n_fixed == len(fixed) and size == len(live))
         if EMULATE and affected:
-            ## ground found among the samples, and share of shots on it, lifted to the original QUBO
+            ## ground found among the samples and share of shots on it, lifted to the original QUBO
             Qr = Q[np.ix_(live, live)]
             x_ok = lift(ground_state(Qr + np.diag(shift[live])), live, fixed, N)
             e_ground = x_ok @ Q @ x_ok
