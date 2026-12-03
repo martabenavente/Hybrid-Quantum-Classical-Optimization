@@ -4,10 +4,10 @@ import functionsSetup as fs
 from generate_scenario import compute_interference
 
 
-L_REALISTIC = fs.L_DEFAULT          ## APs in the area
-K_REALISTIC = fs.K_DEFAULT          ## UEs in the area
+L_REALISTIC = fs.L_DEFAULT
+K_REALISTIC = fs.K_DEFAULT
 CARRIER_HZ = fs.B                   ## 20 MHz per antenna
-CAPACITY_REALISTIC = 4              ## channels per antenna
+CAPACITY_REALISTIC = 4
 CHANNEL_HZ = CARRIER_HZ / CAPACITY_REALISTIC
 
 ## Uplink fractional power control (Bjornson & Sanguinetti, cell-free):
@@ -15,16 +15,16 @@ CHANNEL_HZ = CARRIER_HZ / CAPACITY_REALISTIC
 ## One antenna per user, so M_k = {a} and it is computed per link: p[a, k] = p_max * (beta_ak / beta_ref)^v,
 ## what k sends if a serves it. beta_ref = min_i max_l beta_il: the weakest user, on its best antenna,
 ## is at p_max. Links weaker than beta_ref are capped at p_max.
-P_MAX_MW = 100.0                    ## 20 dBm
+P_MAX_MW = 100.0
 FPC_V = -0.5                        ## 0: everyone at p_max, -1: full inversion
 
 ## Dynamics: 20-50% of the users change per timeslot, which is a timeslot of 3-9 s
-## (linear in the fraction drawn). Users that move do it at their speed for the whole slot.
+## Users that move do it at their speed for the whole slot.
 CHANGE_RANGE = (0.2, 0.5)
 SLOT_RANGE_S = (3.0, 9.0)
 PEDESTRIAN_MPS = 1.3                ## 3.9-11.7 m per slot
 VEHICLE_MPS = 8.3                   ## 25-75 m per slot
-VEHICLE_SHARE = 0.2                 ## share of the users in a vehicle
+VEHICLE_SHARE = 0.2                 ## share of users in a vehicle
 
 
 class DynamicScenario:
@@ -34,7 +34,7 @@ class DynamicScenario:
                  change_range=CHANGE_RANGE, churn_share=0.5, slot_range_s=SLOT_RANGE_S,
                  vehicle_share=VEHICLE_SHARE, speeds_mps=(PEDESTRIAN_MPS, VEHICLE_MPS),
                  interference_scope="all", channel_Hz=CHANNEL_HZ, fast_shadow=False):
-        ## channel_Hz: bandwidth of one user's channel (~5 MHz).
+        ## channel_Hz: ~5 MHz.
         ## functionsSetup computes the noise over its full B. A user transmitting
         ## p in a narrower channel sees B / channel_Hz times less noise.
         (self.gain, _, self.active, _, self.pilot,
@@ -84,7 +84,6 @@ class DynamicScenario:
         return self.p_max_mW * np.minimum(1.0, fs.db2pow(self.fpc_v * (self.gain - ref_dB)))
 
     ## timeslots
-
     def step(self):
         """Advance one timeslot and return its snapshot."""
         frac = self.rng.uniform(*self.change_range)
@@ -130,10 +129,9 @@ class DynamicScenario:
             "p_mW": p_mW,                    ## (L, K) transmit power of k towards antenna a
             "powgain": powgain,
             "pilotIndex": self.pilot.copy(),
-            ## Approximate with per-link power: k is counted at power p[l, k] at every AP l (unused downstream).
             "interference_matrix": compute_interference(powgain, self.active, self.interference_scope),
             "uids": self.uids.copy(),
-            "channel_Hz": self.channel_Hz,   ## to turn bits/s/Hz into bits/s.
+            "channel_Hz": self.channel_Hz,   ## turn bits/s/Hz into bits/s.
             "arrived": list(self.arrived),   ## seats with a new UE in this timeslot.
             "moved": list(self.moved),       ## seats whose UE moved into this timeslot.
             "slot_s": self.slot_s,           ## duration of the slot that led here (0 for the first).

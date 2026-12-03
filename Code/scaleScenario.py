@@ -15,7 +15,7 @@ from greedySolver import assign_users_to_antennas, greedy_oracle
 def atoms_needed(G, w, max_degree=6):
     """
     Size of one antenna QUBO on the hardware.
-      dmm:    shifts reach the atoms by local detuning
+      dmm: shifts reach the atoms by local detuning
       no_dmm: without local detuning
     """
     q = build_antenna_qubo(G, w, None)

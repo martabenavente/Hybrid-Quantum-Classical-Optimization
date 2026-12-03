@@ -37,9 +37,7 @@ def fit_scale(U, c, mask):
 
 def coupling_metrics(c, su, edge, non_edge, w_max):
     """
-    Structure metrics of the register couplings su against the QUBO couplings c (upper triangle).
-    Ties in c (hard pairs share the same penalty) may come in any order in U, so they are ranked by U.
-    Fake couplings (pairs without edge) are also measured against the largest weight w_max.
+    Structure metrics of the register couplings su against the QUBO couplings c.
     """
     from scipy.stats import spearmanr
     norm_c = np.linalg.norm(c)
@@ -67,7 +65,7 @@ def brute_ground(Q):
 
 
 def prune(G, w, S, cap):
-    """Capacity prune of assign_users_to_antennas (prune='objective')."""
+    """Capacity prune of assign_users_to_antennas."""
     S = list(S)
     while len(S) > cap:
         S.remove(max(S, key=lambda k: (antenna_objective(G, w, [x for x in S if x != k]), k)))
@@ -86,7 +84,8 @@ def drop_hard(G, w, S):
 def embed_and_solve(G, w, cap):
     """
     The QUBO of (G, w) as the atoms encode it (Q diagonal + fitted s U), solved
-    exactly, then hard pairs dropped and pruned to cap. Returns (users, info).
+    exactly, then hard pairs dropped and pruned to cap.
+    Returns (users, info).
     """
     if G.number_of_nodes() == 0:
         return [], {"atoms": 0, "embedded": False}
@@ -131,7 +130,7 @@ def embed_and_solve(G, w, cap):
 
 
 def check_split(rec, max_degree=6, max_hubs=2):
-    """Hub split, each branch embedded and solved. The best branch (true objective) is kept."""
+    """Hub split, each branch embedded and solved. The best branch is kept."""
     G, w, cap = problem_graph(rec)
     best, rows = -np.inf, []
     for b in split_hubs(G, w, cap, max_degree, max_hubs):
@@ -151,12 +150,9 @@ def check_split(rec, max_degree=6, max_hubs=2):
 
 def check_one(rec, reduced=True, hub_policy=None):
     """
-    The checks on one QUBO. reduced=True: on the QUBO qubo-solver embeds (after
-    its variable fixing, shifts included).
+    The checks on one QUBO. reduced=True: on the QUBO qubo-solver embeds.
+                            reduced=False: on the full QUBO.
     Solutions are judged on the original QUBO.
-    reduced=False: on the full QUBO.
-    hub_policy="defer": the QUBO without its hubs (solveQUBO.defer_hubs), as the
-    oracle builds it. The hubs are added back before the prune (add_back).
     """
     G, w, cap = problem_graph(rec)
     deferred = []
@@ -172,7 +168,7 @@ def check_one(rec, reduced=True, hub_policy=None):
     n = len(live)
     users = [q["users"][i] for i in live]
     iu = np.triu_indices(n, 1)
-    c = 2 * Q[iu]                                   ## coefficient of x_i x_j
+    c = 2 * Q[iu]
     edge = c > 0
     hard = np.zeros(n * (n - 1) // 2, dtype=bool)
     pos = {(i, j): k for k, (i, j) in enumerate(zip(*iu))}
@@ -287,7 +283,7 @@ RULES = [
 ]
 
 
-OUTCOME = {"hard_ok", "ground_optimal", "loss_emb", "dist_margin"}   ## result (or runnable), not structure
+OUTCOME = {"hard_ok", "ground_optimal", "loss_emb", "dist_margin"}
 
 
 def _plain(text):
@@ -314,7 +310,6 @@ def assess(rows):
     for r in rows:
         r["dist_margin"] = r["dist_ratio"] / r["device_ratio"]
         r["status"] = {k: (rule(r[k]) if r.get(k) is not None else None) for k, _, _, _, _, rule, _, _ in RULES}
-        ## Revise only if the result changes
         r["verdict"] = max(s if k in OUTCOME else min(s, CHECK) for k, s in r["status"].items() if s is not None)
     return rows
 
@@ -322,7 +317,7 @@ def assess(rows):
 def summary_table(rows):
     """
     One line per metric: median, worst, QUBOs OK and status (OK if >= 90% of QUBOs OK, check if
-    >= 75%, else revise; structure metrics at most check, as in the verdict).
+    >= 75%, else revise).
     """
     lines = []
     for k, label, ideal, good, fmt, _, higher, _ in RULES:
@@ -410,7 +405,7 @@ def plot_per_qubo(rows, path):
 def plot_heatmaps(rows, path, max_rows=6):
     """
     c = 2Q_ij | s U_ij | difference for the worst QUBOs (revise, then check by error) and the
-    largest OK one, capped at the largest weight (a coupling above it already forbids the pair).
+    largest OK one, capped at the largest weight.
     """
     import matplotlib.pyplot as plt
     from matplotlib.colors import LinearSegmentedColormap, TwoSlopeNorm
@@ -471,12 +466,12 @@ if __name__ == "__main__":
     import logging
     logging.disable(logging.WARNING)
 
-    QUBOS = os.path.join("results", "qubos_S400_UE1250_AP400_C4_B10_seed2.json")       ## default scenario
-    LIMIT = None                                                       ## None = all
+    QUBOS = os.path.join("results", "qubos_S400_UE1250_AP400_C4_B10_seed2.json")
+    LIMIT = None
     HUB_DEGREE, MAX_HUBS = 6, 2      ## hub split: users with more couplings are decided by branching
-    REDUCED = True                   ## True: check the QUBO qubo-solver embeds (after variable fixing); False: the full QUBO
-    HUB_POLICY = "defer"             ## None or "defer": as make_qubo_oracle(hub_policy=...) (needs REDUCED)
-    SHOW = False                     ## True: also open the figures in windows (the script waits until they are closed)
+    REDUCED = True                   ## True: check the QUBO qubo-solver embeds, False: the full QUBO
+    HUB_POLICY = "defer"
+    SHOW = False 
     REUSE_FULL = False               ## True: take the whole-QUBO check from the last saved run (only the split is redone)
     OUT = QUBOS.replace("qubos_", "embedding_check_" + ("reduced_" if REDUCED else "")
                         + (f"{HUB_POLICY}_" if HUB_POLICY else ""))
@@ -645,7 +640,7 @@ if __name__ == "__main__":
                   f"{c['atoms']} atoms left, loss {c['loss']:.1%}")
 
     ## status per metric and per QUBO, tables and heatmaps
-    judged = assess([r for r in ok if r["edges"] >= 2 and "c" in r])   ## one coupling: fitted exactly
+    judged = assess([r for r in ok if r["edges"] >= 2 and "c" in r])
     lines = summary_table(judged)
     print(f"\n  Report ({len(judged)} QUBOs with >= 2 couplings, {len(ok) - len(judged)} with one coupling left out):")
     print(f"    {'Metric':52s} {'Ideal':6s} {'Good enough':22s} {'Yours':32s} {'OK':7s} Status")

@@ -23,14 +23,14 @@ def pruned_value(G, w, S, capacity):
 
 
 def exact_oracle(G, w, capacity):
-    """The best set of at most 'capacity' users of the antenna (enumeration; cheap at capacity 4)."""
+    """The best set of at most 'capacity' users of the antenna."""
     return exact_antenna(G, w, capacity)[1]
 
 
 def qubo_optimum_value(G, w, capacity, max_live=20):
     """
-    Value of the antenna QUBO's own optimum (capacity-free, no hub defer) after the prune: what any
-    QUBO solver followed by the prune gets at best. None if more than max_live variables after the fixing.
+    Value of the antenna QUBO's own optimum after the prune. None if more than 
+    max_live variables after the fixing.
     """
     q = build_antenna_qubo(G, w, None)
     fixed, _, shift, live = hansen_recursive(q["Q"])
@@ -42,9 +42,9 @@ def qubo_optimum_value(G, w, capacity, max_live=20):
 
 def penalty_values(G, w, capacity, max_live=16):
     """
-    Measurement only, capacity as a per-user cost on the antenna QUBO (no hub defer), solved exactly:
-      lagrange: the exact multiplier (bisection), best of the optimum at it and the pruned one just below;
-      weight:   the cheap multiplier of the solver (weight_multiplier), its exact optimum pruned.
+    Measurement only, capacity as a peruser cost on the antenna QUBO (no hub defer), solved exactly:
+      lagrange: the exact multiplier, best of the optimum at it and the pruned one just below.
+      weight:   the cheap multiplier of the solver, its exact optimum pruned.
     None where a solve has more than max_live variables after the fixing.
     """
     q = build_antenna_qubo(G, w, None)
@@ -62,10 +62,10 @@ def penalty_values(G, w, capacity, max_live=16):
 
 def recording(oracle, name, current, reference=None, decompose=False):
     """
-    Wraps an oracle: per call, slot, size, value after the prune and the greedy value of the same subproblem.
-    reference: oracle also run on the calls that reached the atoms (reference_value), to compare on the same input.
-    decompose: also the exact value (best set within capacity) and the QUBO optimum's value after the prune,
-               so the gap to the exact value splits into the formulation (exact - qubo) and the solver.
+    Wraps an oracle.
+    reference: oracle also run on the calls that reached the atoms to compare on the same input.
+    decompose: also the exact value and the QUBO optimum's value after the prune,
+               so the gap to the exact value splits into the formulation and the solver.
     """
     calls = []
 
@@ -92,7 +92,10 @@ def recording(oracle, name, current, reference=None, decompose=False):
 
 
 def run_seed(seed, P):
-    """All oracles of P["oracles"] on the same T timeslots of one seed. Returns the dict saved per seed."""
+    """
+    All oracles of P["oracles"] on the same T timeslots of one seed.
+    Returns the dict saved per seed.
+    """
     area = (P["side_m"] / 1000) ** 2
     K, L = int(round(P["ue_density"] * area)), int(round(P["ap_density"] * area))
     p_adj = adjacent_probability(P["capacity"])
@@ -114,7 +117,7 @@ def run_seed(seed, P):
         base = (greedy_oracle if name == "greedy" else exact_oracle if name == "exact" else
                 make_qubo_oracle(name, hub_policy=P["hub_policy"], **P.get("qubo_options", {}),
                                  **(P["quantum"] if name.startswith("quantum") else {})))
-        reference = (make_qubo_oracle(P["reference"], hub_policy=P["hub_policy"])
+        reference = (make_qubo_oracle(P["reference"], hub_policy=P["hub_policy"], **P.get("qubo_options", {}))
                      if name.startswith("quantum") else None)
         oracle = recording(base, name, current, reference, decompose=P.get("decompose", False))
 
@@ -160,7 +163,9 @@ def run_seed(seed, P):
 
 
 def summarise(outs, oracles):
-    """Across seeds: end to end per oracle, and the emulator against the reference on the same subproblems."""
+    """
+    Across seeds: end to end per oracle, and the emulator against the reference on the same subproblems.
+    """
     print(f"\n===== {len(outs)} seeds =====")
     for name in oracles:
         R = [o["runs"][name] for o in outs]
@@ -170,8 +175,13 @@ def summarise(outs, oracles):
               f"p10 rate {np.mean([r['report']['p10_ue_rate'] for r in R]):.3f}   "
               f"handovers {np.mean([r['report']['handovers'] for r in R]):.1f}   "
               f"runtime {np.mean([r['runtime_s'] for r in R]):.0f} s/seed")
-    ## Per antenna, against the best set within capacity (exact): losses as % of the summed exact value,
-    ## on each oracle's own subproblems; QUBO = the antenna QUBO's optimum after the prune (formulation)
+        print(f"  {'':12s} valid {sum(r['report']['valid'] for r in R)}/{len(R)}   "
+              f"min rate {np.mean([r['report']['min_ue_rate'] for r in R]):.3f}   "
+              f"median rate {np.mean([r['report']['median_ue_rate'] for r in R]):.3f}   "
+              f"Jain {np.mean([r['report']['jain_index'] for r in R]):.3f}   "
+              f"new users served {sum(r['report']['arrivals_served'] for r in R)}/"
+              f"{sum(r['report']['arrivals'] for r in R)}")
+
     for name in oracles:
         allc = [c for o in outs for c in o["runs"][name]["calls"]]
         D = [c for c in allc if "exact_value" in c and c.get("qubo_value") is not None]
@@ -225,36 +235,47 @@ def summarise(outs, oracles):
 if __name__ == "__main__":
 
     P = {
-        ## Scenario chosen on 18.11 (atomSizeTest "scenarios"): everyone served, the most work for the atoms.
-        ## 17.11 run: 1500 UEs/km2, C = 8 on 20 MHz, quantum with postprocessing (results/pipeline_S400_UE1500_*)
-        "side_m": 400.0,             ## patch side (wrap-around); 10 candidates out of 64 antennas
-        "ue_density": 1250,          ## active UEs per km2 (load 0.78)
-        "ap_density": 400,           ## APs per km2
-        "capacity": 4,               ## channels per antenna
+        ## Scenario: everyone served, the most work for the atoms.
+        ## Run: 1500 UEs/km2, C = 8 on 20 MHz, quantum with postprocessing
+        "side_m": 400.0,             ## patch side
+        "ue_density": 1250,
+        "ap_density": 400,
+        "capacity": 4,
         "carrier_hz": 100e6,         ## NR n78 carrier, 25 MHz per user
-        "best_aps": 10,              ## candidate antennas per user
+        "best_aps": 10,
         "range_m": 300.0,
         "T": 10,
         ## Solver
-        ## 18.11 baseline (greedy, tabu_search, quantum_2pass without prune_shots): files without RUN_TAG
-        "oracles": ["greedy", "exact", "quantum_2pass"],
-        "reference": "tabu_search",  ## also run on the calls that reach the atoms
+        ## Baseline (greedy, tabu_search, quantum_2pass without prune_shots): files without RUN_TAG
+        ## Final run: greedy baseline, exact per antenna, QUBO solved classically (tabu),
+        ## and the emulator with the kept fixes: two-pass correction (proportional pulse), hub defer,
+        ## best pruned shot, and the per-user capacity cost together with cost-aware defer
+        "oracles": ["greedy", "exact", "tabu_search", "quantum_2pass"],
+        "reference": "tabu_search",  ## also run on the calls that reach the atoms (same QUBO options)
         "hub_policy": "defer",       ## keeps every QUBO at <= 12 atoms here
+        "qubo_options": {            ## every QUBO oracle and the reference
+            "capacity_penalty": "weight",  ## per-user cost on the diagonal (no new couplings)
+            "penalty_fraction": 0.7,
+            "cost_aware_defer": True,      ## hubs found on the QUBO with the cost
+        },
         "max_qubo_users": 25,
         "decompose": True,           ## per call: exact value and the QUBO optimum's value after the prune
-        "quantum": {                 ## quantum_2pass: fixing, atoms, corrected second run from 6 atoms (atomSizeTest "dmm2")
-            "timeout_s": 300.0,      ## per call; falls back to the reference
-            "max_atoms": 25,         ## live variables after the fixing; above it, the reference without the emulator
+        "quantum": {                 ## quantum_2pass
+            "timeout_s": 300.0,
+            "max_atoms": 25,
             "reference": "tabu_search",
-            "slow_s": 120.0,         ## problems slower than this are saved under "slow"
+            "slow_s": 120.0,
             "verbose": False,
-            "prune_shots": True,     ## every shot pruned to capacity, the best pruned set kept
+            "prune_shots": True,
         },
         "alpha_quality": 1.0, "alpha_continuity": 0.5, "max_se": 5.55, "alpha_leak": 2.0,
     }
-    SEEDS = list(range(2, 12))
-    REUSE = True                     ## skip seeds whose file already exists (resume after a stop)
-    RUN_TAG = "_pruneshots"          ## file name suffix, so runs with other oracles do not overwrite each other
+    SEEDS = list(range(2, 22))       ## 2-11 first, then 12-21 added (greedy varied a lot on 10-11)
+    ## 10 more seeds drawn at random from 22-9999, not consecutive
+    RANDOM_SEEDS = [207, 547, 843, 914, 1167, 3606, 3986, 4320, 8952, 9437]
+    SEEDS += RANDOM_SEEDS
+    REUSE = True                     ## skip seeds whose file already exists
+    RUN_TAG = "_final"          ## file name suffix, so runs with other oracles do not overwrite each other
 
     fs.squarelength = P["side_m"]    ## every module reads it at runtime (positions, torus distances, moves)
     os.makedirs("results", exist_ok=True)
